@@ -23,7 +23,7 @@ flowchart LR
 | `index.ts` | 启用条件、`subagent` 与 `subagent_ctl` 工具、`/subagent:views` 命令、系统提示指引接线与退出清理 |
 | `prompt.ts`、`prompts/guidance.md` | 内置 `subagent` 系统提示 section 加载与幂等写入 |
 | `config.ts` | Markdown 角色定义发现、扁平 Frontmatter 校验、工具描述注入与扩展源解析 |
-| `launch.ts` | 合并父会话 `appendSystemPrompt`、prompt 临时文件准备与声明式子 Pi CLI `argv` 构造 |
+| `launch.ts` | 同步准备 Session、合并父会话 `appendSystemPrompt` 与声明式子 Pi CLI `argv` 构造 |
 | `manager.ts` | 短 ID、FIFO 队列、Steer/热 Resume/冷 Resume 路由、下一步 `hint` 与资源释放 |
 | `clone.ts` | 父分支快照冻结与隐藏未决工具调用的独立会话克隆 |
 | `util.ts` | 异步操作串行链与 UTF-8 字节截断 |

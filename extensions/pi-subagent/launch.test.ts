@@ -80,7 +80,7 @@ Explore`,
   );
 });
 
-test("prepareWorkerLaunch combines hostAppendSystemPrompt in append mode and clears it in replace mode", async (t) => {
+test("prepareWorkerLaunch combines hostAppendSystemPrompt in append mode and clears it in replace mode", (t) => {
   const agentDir = useAgentDir(t);
   const cwd = join(agentDir, "project");
   mkdirSync(cwd, { recursive: true });
@@ -90,13 +90,13 @@ test("prepareWorkerLaunch combines hostAppendSystemPrompt in append mode and cle
     "/agents/worker.md",
     "builtin",
   );
-  const appendLaunch = await prepareWorkerLaunch({
+  const appendLaunch = prepareWorkerLaunch({
     sessionKey: "s1",
     cwd,
     agent: appendAgent,
+    extensions: [],
     hostAppendSystemPrompt: "Use fd and rg for file search.\n",
     supportsView: false,
-    extensionAllowlist: [],
   });
   t.after(() => {
     if (appendLaunch.promptDirectory) {
@@ -116,13 +116,13 @@ test("prepareWorkerLaunch combines hostAppendSystemPrompt in append mode and cle
     "/agents/explore.md",
     "builtin",
   );
-  const replaceLaunch = await prepareWorkerLaunch({
+  const replaceLaunch = prepareWorkerLaunch({
     sessionKey: "s2",
     cwd,
     agent: replaceAgent,
+    extensions: [],
     hostAppendSystemPrompt: "Use fd and rg for file search.",
     supportsView: false,
-    extensionAllowlist: [],
   });
   t.after(() => {
     if (replaceLaunch.promptDirectory) {

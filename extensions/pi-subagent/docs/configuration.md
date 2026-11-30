@@ -19,7 +19,7 @@
 | Agent `inherit_context` | boolean | `false` | 创建入队前冻结父 Pi 当前分支并生成独立克隆会话文件 |
 | Agent `tools` | string 或 string[] | Pi 默认工具 | 逗号分隔或字符串数组；`none` 或空数组禁用全部工具 |
 | Agent `disallowed_tools` | string 或 string[] | 无额外排除 | 与 `tools` 相同的列表语法，排除指定工具 |
-| Agent `extensions` | array | `["builtin:codemode", "builtin:tool-search"]` | 该角色显式加载的 Pi 扩展列表；字符串为扩展源，对象包含 `source` 与 `extensions` 数组 |
+| Agent `extensions` | array | `["builtin:codemode", "builtin:tool-search"]` | 该角色显式加载的 Pi 扩展列表；字符串可为扩展源或已安装包的逻辑资源名（如 `pi-server-tools`），对象包含 `source` 与 `extensions` 数组用于显式指定或撞名消歧 |
 | Agent Markdown 正文 | text | 空 | 角色系统指令，`prompt_mode` 为 `replace` 时要求非空 |
 
 ## 示例

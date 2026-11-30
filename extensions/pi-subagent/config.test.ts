@@ -329,7 +329,7 @@ test("built-in agents directory loads explore, web, and worker", (t) => {
   }
 });
 
-test("resolveWorkerExtensions resolves package extensionResources", async () => {
+test("resolveWorkerExtensions resolves package extensionResources and bare installed resource names", async (t) => {
   assert.deepEqual(await resolveWorkerExtensions([]), []);
   assert.deepEqual(
     await resolveWorkerExtensions([
@@ -339,5 +339,42 @@ test("resolveWorkerExtensions resolves package extensionResources", async () => 
       join(root, "extensions/pi-open/index.ts"),
       join(root, "extensions/pi-ask/index.ts"),
     ],
+  );
+
+  const f = fixture(t);
+  mkdirSync(f.cwd, { recursive: true });
+  mkdirSync(f.agentDir, { recursive: true });
+  writeFileSync(
+    join(f.agentDir, "settings.json"),
+    JSON.stringify({ packages: [root] }),
+  );
+  assert.deepEqual(
+    await resolveWorkerExtensions(["pi-server-tools"], f.cwd, f.agentDir),
+    [join(root, "extensions/pi-server-tools/index.ts")],
+  );
+
+  // Ambiguous bare name across two installed packages fails with disambiguation guidance.
+  const pkgA = join(f.cwd, "pkg-a");
+  const pkgB = join(f.cwd, "pkg-b");
+  for (const dir of [pkgA, pkgB]) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "ext.ts"), "export default function () {}\n");
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: dir.endsWith("a") ? "pkg-a" : "pkg-b",
+        keywords: ["pi-package"],
+        extensionResources: { dup: "./ext.ts" },
+        pi: { extensions: ["./ext.ts"] },
+      }),
+    );
+  }
+  writeFileSync(
+    join(f.agentDir, "settings.json"),
+    JSON.stringify({ packages: [pkgA, pkgB] }),
+  );
+  await assert.rejects(
+    resolveWorkerExtensions(["dup"], f.cwd, f.agentDir),
+    /Ambiguous extension resource dup/,
   );
 });

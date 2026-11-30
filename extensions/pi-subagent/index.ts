@@ -17,6 +17,7 @@ import {
   formatAgentParameterDescription,
   formatAvailableAgents,
   resolveAgentDefinition,
+  resolveWorkerExtensions,
   SUBAGENT_DEFAULT_EXTENSIONS,
   type WorkerExtensionSource,
 } from "./config.ts";
@@ -183,7 +184,6 @@ export function registerSubagents(
     context = ctx ?? context;
     manager ??= createManager(executor, {
       maxConcurrent,
-      extensionAllowlist,
       onSessionUpdate(snapshot, update) {
         pi.sendMessage(
           {
@@ -354,9 +354,14 @@ export function registerSubagents(
           );
         }
         const agent = resolveAgentDefinition(ctx.cwd, params.agent);
+        const extensions = await resolveWorkerExtensions(
+          agent.extensions ?? extensionAllowlist,
+          ctx.cwd,
+        );
         const snapshot = current.spawn({
           context: ctx.sessionManager,
           agent,
+          extensions,
           hostAppendSystemPrompt: hostAppendSystemPrompt || undefined,
           prompt: params.prompt,
           description: params.description,

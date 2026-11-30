@@ -6,8 +6,7 @@ thinking: medium
 extensions:
   - builtin:codemode
   - builtin:tool-search
-  - source: https://github.com/aqua2k1/pi-kits.git
-    extensions: [pi-server-tools]
+  - pi-server-tools
 prompt_mode: append
 ---
 

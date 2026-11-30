@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { captureParentSession, type ParentSessionSnapshot } from "./clone.ts";
-import type { AgentDefinition, WorkerExtensionSource } from "./config.ts";
+import type { AgentDefinition } from "./config.ts";
 import {
   type Executor,
   type InspectResult,
@@ -151,6 +151,7 @@ export interface SpawnOptions {
   model?: string;
   thinking?: string;
   agent?: AgentDefinition;
+  extensions?: readonly string[];
   hostAppendSystemPrompt?: string;
   context?: unknown;
   parentSession?: ParentSessionSnapshot;
@@ -165,7 +166,6 @@ export interface ManagerOptions {
   maxConcurrent?: number;
   startupTimeoutMs?: number;
   cancelTimeoutMs?: number;
-  extensionAllowlist?: readonly WorkerExtensionSource[];
   executable?: string;
   onComplete?: (snapshot: AgentSnapshot) => void;
   onSessionUpdate?: (snapshot: AgentSnapshot, update: SessionUpdate) => void;
@@ -605,15 +605,13 @@ export function createSubagentManager(
         if (e.worker) await destroyWorker(e);
         const worker: WorkerComponent = {};
         e.worker = worker;
-        const { argv, sessionPath, promptDirectory } =
-          await prepareWorkerLaunch({
-            ...e.options,
-            sessionKey: e.sessionKey,
-            sessionPath: e.sessionPath,
-            supportsView: executor.supportsView,
-            executable: options.executable,
-            extensionAllowlist: options.extensionAllowlist,
-          });
+        const { argv, sessionPath, promptDirectory } = prepareWorkerLaunch({
+          ...e.options,
+          sessionKey: e.sessionKey,
+          sessionPath: e.sessionPath,
+          supportsView: executor.supportsView,
+          executable: options.executable,
+        });
         e.sessionPath = sessionPath;
         worker.promptDirectory = promptDirectory;
         if (e.turn !== turn || disposed || turn.canceling) {

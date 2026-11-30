@@ -484,6 +484,25 @@ type ResolvedExtensions = Awaited<
   ReturnType<DefaultPackageManager["resolveExtensionSources"]>
 >["extensions"];
 
+function readPackageResources(
+  root: string,
+): Record<string, unknown> | undefined {
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  } catch {
+    return undefined;
+  }
+  const resources =
+    manifest && typeof manifest === "object" && "extensionResources" in manifest
+      ? manifest.extensionResources
+      : undefined;
+  if (!resources || typeof resources !== "object" || Array.isArray(resources)) {
+    return undefined;
+  }
+  return resources as Record<string, unknown>;
+}
+
 function namedResources(
   source: string,
   names: readonly string[],
@@ -495,17 +514,8 @@ function namedResources(
   const root = roots.size === 1 ? [...roots][0] : undefined;
   if (!root)
     throw new Error(`Named extension resources require a package: ${source}`);
-  let manifest: unknown;
-  try {
-    manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  } catch {
-    throw new Error(`Cannot read extension resource declarations: ${source}`);
-  }
-  const resources =
-    manifest && typeof manifest === "object" && "extensionResources" in manifest
-      ? manifest.extensionResources
-      : undefined;
-  if (!resources || typeof resources !== "object" || Array.isArray(resources)) {
+  const resources = readPackageResources(root);
+  if (!resources) {
     throw new Error(`Package has no extensionResources declaration: ${source}`);
   }
   const approved = new Set(extensions.map((entry) => entry.path));
@@ -514,7 +524,7 @@ function namedResources(
     const name = rawName.trim();
     if (!Object.hasOwn(resources, name))
       throw new Error(`Unknown extension resource ${name} in ${source}`);
-    const value = (resources as Record<string, unknown>)[name];
+    const value = resources[name];
     const entries = typeof value === "string" ? [value] : value;
     if (!Array.isArray(entries) || !entries.length)
       throw new Error(`Invalid extension resource ${name} in ${source}`);
@@ -541,24 +551,69 @@ function namedResources(
   return paths;
 }
 
+const isBareResourceName = (value: string): boolean => /^[^/\\:]+$/.test(value);
+
+async function resolveInstalledResource(
+  name: string,
+  getInstalled: () => Promise<Map<string, ResolvedExtensions>>,
+): Promise<string[] | undefined> {
+  const byRoot = await getInstalled();
+  const matches: Array<{ root: string; extensions: ResolvedExtensions }> = [];
+  for (const [root, extensions] of byRoot) {
+    const resources = readPackageResources(root);
+    if (resources && Object.hasOwn(resources, name)) {
+      matches.push({ root, extensions });
+    }
+  }
+  if (!matches.length) return undefined;
+  if (matches.length > 1) {
+    throw new Error(
+      `Ambiguous extension resource ${name} found in multiple packages; specify { source, extensions } explicitly.`,
+    );
+  }
+  return namedResources(matches[0].root, [name], matches[0].extensions);
+}
+
 /** Pi resolves sources; packages declare logical names. No kit-specific aliases or prefix rules. */
 export async function resolveWorkerExtensions(
   sources: readonly WorkerExtensionSource[],
+  cwd = getAgentDir(),
+  agentDir = getAgentDir(),
 ): Promise<string[]> {
   if (!sources.length) return [];
-  const agentDir = getAgentDir();
   const packages = new DefaultPackageManager({
-    cwd: agentDir,
+    cwd,
     agentDir,
-    settingsManager: SettingsManager.create(agentDir, agentDir),
+    settingsManager: SettingsManager.create(cwd, agentDir),
   });
   const cache = new Map<string, ResolvedExtensions>();
+  let installedByRoot: Promise<Map<string, ResolvedExtensions>> | undefined;
+  const getInstalled = () => {
+    installedByRoot ??= packages.resolve().then((resolved) => {
+      const grouped = new Map<string, ResolvedExtensions>();
+      for (const ext of resolved.extensions) {
+        if (!ext.enabled || !ext.metadata.packageRoot) continue;
+        const list = grouped.get(ext.metadata.packageRoot) ?? [];
+        list.push(ext);
+        grouped.set(ext.metadata.packageRoot, list);
+      }
+      return grouped;
+    });
+    return installedByRoot;
+  };
   const paths = new Set<string>();
   for (const selection of sources) {
     if (typeof selection !== "string" && !selection.extensions.length) continue;
     const source = (
       typeof selection === "string" ? selection : selection.source
     ).trim();
+    if (typeof selection === "string" && isBareResourceName(source)) {
+      const installed = await resolveInstalledResource(source, getInstalled);
+      if (installed) {
+        for (const path of installed) paths.add(path);
+        continue;
+      }
+    }
     let extensions = cache.get(source);
     if (!extensions) {
       const resolved = await packages.resolveExtensionSources([source]);

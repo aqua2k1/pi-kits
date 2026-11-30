@@ -5,8 +5,7 @@ model: openai-codex/gpt-6-luna
 thinking: max
 tools: [bash]
 extensions:
-  - source: https://github.com/aqua2k1/pi-kits.git
-    extensions: [pi-server-tools]
+  - pi-server-tools
 prompt_mode: replace
 ---
 

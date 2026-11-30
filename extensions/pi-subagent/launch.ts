@@ -3,12 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createClonedSession } from "./clone.ts";
-import {
-  type AgentDefinition,
-  resolveWorkerExtensions,
-  SUBAGENT_DEFAULT_EXTENSIONS,
-  type WorkerExtensionSource,
-} from "./config.ts";
+import type { AgentDefinition } from "./config.ts";
 import type { SpawnOptions } from "./manager.ts";
 
 export type WorkerLaunchConfig = Omit<
@@ -19,7 +14,6 @@ export type WorkerLaunchConfig = Omit<
   readonly sessionPath?: string;
   readonly supportsView: boolean;
   readonly executable?: string;
-  readonly extensionAllowlist?: readonly WorkerExtensionSource[];
 };
 
 const VALUE_FLAGS = [
@@ -64,8 +58,8 @@ export function buildWorkerArgv(
     | "model"
     | "thinking"
     | "agent"
+    | "extensions"
   > & {
-    readonly extensions: readonly string[];
     readonly systemPath?: string;
     readonly appendPath?: string;
   },
@@ -82,7 +76,7 @@ export function buildWorkerArgv(
     cfg.executable ?? "pi",
     ...(cfg.supportsView ? [] : ["--mode", "rpc"]),
     "--no-extensions",
-    ...cfg.extensions.flatMap((ext) => ["-e", ext]),
+    ...(cfg.extensions ?? []).flatMap((ext) => ["-e", ext]),
     ...(cfg.sessionPath
       ? ["--session", cfg.sessionPath]
       : ["--session-id", `subagent-${cfg.sessionKey}`]),
@@ -100,13 +94,8 @@ export function buildWorkerArgv(
   ];
 }
 
-/** Resolve extensions, session file, prompt files, and CLI argv for launching a worker. */
-export async function prepareWorkerLaunch(cfg: WorkerLaunchConfig) {
-  const extensions = await resolveWorkerExtensions(
-    cfg.agent?.extensions ??
-      cfg.extensionAllowlist ??
-      SUBAGENT_DEFAULT_EXTENSIONS,
-  );
+/** Prepare session file, prompt files, and CLI argv for launching a worker. */
+export function prepareWorkerLaunch(cfg: WorkerLaunchConfig) {
   const sessionPath =
     cfg.sessionPath ??
     (cfg.parentSession
@@ -122,7 +111,7 @@ export async function prepareWorkerLaunch(cfg: WorkerLaunchConfig) {
     ? preparePromptFiles(cfg.agent, cfg.hostAppendSystemPrompt)
     : {};
   return {
-    argv: buildWorkerArgv({ ...cfg, extensions, sessionPath, ...prompt }),
+    argv: buildWorkerArgv({ ...cfg, sessionPath, ...prompt }),
     sessionPath,
     promptDirectory: prompt.promptDirectory,
   };

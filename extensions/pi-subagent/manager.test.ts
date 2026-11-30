@@ -180,7 +180,6 @@ test("spawn assigns short IDs, dynamic hints, and executes task commands via exe
   const exec = createTestExecutor();
   const notifications: string[] = [];
   const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
     onComplete: (record) => notifications.push(record.id),
   });
   t.after(() => manager.close());
@@ -226,9 +225,7 @@ test("spawn assigns short IDs, dynamic hints, and executes task commands via exe
 test("cold resume automatically restarts from saved sessionPath after process release", async (t) => {
   useAgentDir(t);
   const exec = createTestExecutor(false);
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const agent = manager.spawn(task);
@@ -264,9 +261,7 @@ test("cold resume automatically restarts from saved sessionPath after process re
 test("hot resume reuses live terminal session without restarting process", async (t) => {
   useAgentDir(t);
   const exec = createTestExecutor();
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const agent = manager.spawn(task);
@@ -295,9 +290,7 @@ test("agent definition configures tools, prompt files, extensions, and context i
   });
 
   const exec = createTestExecutor();
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const definition = parseAgentDefinition(
@@ -317,10 +310,12 @@ System instructions`,
   const agent = manager.spawn({
     ...task,
     agent: definition,
+    extensions: ["/ext/a.ts"],
     context: parent,
   });
   await until(() => exec.commands.get(agent.id)?.length === 1);
   const argv = exec.started[0].argv;
+  assert.equal(argv[argv.indexOf("-e") + 1], "/ext/a.ts");
   assert.equal(argv[argv.indexOf("--model") + 1], "agent-model");
   assert.equal(argv[argv.indexOf("--thinking") + 1], "high");
   assert.equal(argv[argv.indexOf("--tools") + 1], "read,grep");
@@ -339,7 +334,6 @@ test("ECS data-driven entities derive status and sessionState purely from compon
   const exec = createTestExecutor();
   const manager = createSubagentManager(exec.executor, {
     maxConcurrent: 1,
-    extensionAllowlist: [],
   });
   t.after(() => manager.close());
 
@@ -370,7 +364,6 @@ test("canceling one result waiter does not release another waiter's notification
   const h = createTestExecutor();
   let notifications = 0;
   const manager = createSubagentManager(h.executor, {
-    extensionAllowlist: [],
     onComplete: () => {
       notifications += 1;
     },
@@ -393,7 +386,6 @@ test("running cancellation retains its queue slot until the worker settles", asy
   const h = createTestExecutor();
   const manager = createSubagentManager(h.executor, {
     maxConcurrent: 1,
-    extensionAllowlist: [],
   });
   t.after(() => manager.close());
   const first = manager.spawn(task);
@@ -418,7 +410,6 @@ test("unexpected worker exit retains the slot until cleanup succeeds; stop retri
   };
   const manager = createSubagentManager(h.executor, {
     maxConcurrent: 1,
-    extensionAllowlist: [],
   });
   t.after(async () => {
     canDestroy = true;
@@ -447,9 +438,7 @@ test("hot resume works from error state and cold start works before OSC status i
     exec.setState(opts.agentId, undefined);
     return handle;
   };
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const agent = manager.spawn(task);
@@ -473,9 +462,7 @@ test("hot resume works from error state and cold start works before OSC status i
 test("steer enforces working state and rejects with status_mismatch if terminal already finished", async (t) => {
   useAgentDir(t);
   const exec = createTestExecutor();
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const agent = manager.spawn(task);
@@ -497,9 +484,7 @@ test("steer enforces working state and rejects with status_mismatch if terminal 
 test("resume rejects when native terminal is blocked for user interaction", async (t) => {
   useAgentDir(t);
   const exec = createTestExecutor();
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const agent = manager.spawn(task);
@@ -519,9 +504,7 @@ test("resume rejects when native terminal is blocked for user interaction", asyn
 test("executeTurn keeps waiting when executor.wait returns early working check-in", async (t) => {
   useAgentDir(t);
   const exec = createTestExecutor();
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const agent = manager.spawn(task);
@@ -540,9 +523,7 @@ test("executeTurn keeps waiting when executor.wait returns early working check-i
 test("completing without an open view releases the worker even when supportsView is true", async (t) => {
   useAgentDir(t);
   const exec = createTestExecutor(true);
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const agent = manager.spawn(task);
@@ -564,9 +545,7 @@ test("in-flight openView protects worker from idle auto-close and closeView trig
       resolveOpen = () => resolve({ id: `view-${terminal.id}` });
     });
   };
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const agent = manager.spawn(task);
@@ -603,9 +582,7 @@ test("failed openView clears pending view and releases an already-settled idle w
     new Promise((_resolve, reject) => {
       rejectOpen = reject;
     });
-  const manager = createSubagentManager(exec.executor, {
-    extensionAllowlist: [],
-  });
+  const manager = createSubagentManager(exec.executor, {});
   t.after(() => manager.close());
 
   const agent = manager.spawn(task);
