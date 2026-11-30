@@ -61,7 +61,7 @@ sequenceDiagram
 - `index.ts` 在 `PI_KITS_SUBAGENT_WORKER === "1"` 时直接返回；子 Pi 显式通过 `--no-extensions` 启动，防止子会话递归注册协调工具。
 - `execute/resolve.ts` 优先匹配非空 `HC_TERMINAL_ID`（`herdr-core`），其余环境一律回退到 `subprocess`，保证扩展在任意终端或无头环境下可用。
 - `execute/index.ts` 通过 `defineExecutor` 提供基于 `sessionPath` 的默认 `read` 与基于 `inspect` 的默认 `wait`；各执行器仅实现宿主原语，并按需覆盖 `wait`、`read` 或视图方法。
-- `config.ts` 将角色配置拍平在 YAML Frontmatter 顶层（`model`、`thinking`、`prompt_mode`、`inherit_context`、`tools`、`disallowed_tools`、`extensions`），项目同名文件整体覆盖全局文件；角色查找始终基于父工作目录。
+- `config.ts` 将角色配置拍平在 YAML Frontmatter 顶层（`model`、`thinking`、`prompt_mode`、`inherit_context`、`tools`、`disallowed_tools`、`extensions`），按 `project > global > builtin` 逐字段合并（`null` 清空低层回退默认，正文非空替换、空白继承），并在合并后校验完整性；角色查找始终基于父工作目录。
 - `subagent` 工具通过 `prepareLoadout` 动态将当前工作目录下已启用的角色及说明附加到工具描述中，省去独立的角色列举工具调用。
 - 任务 ID 使用会话内递增短标识（`sub-1`、`sub-2`），底层 Pi 会话使用唯一 UUID（`subagent-<uuid>`）隔离磁盘文件，防止 LLM 复制长 UUID 出错或跨会话冲突。
 - 每次快照投影通过 `buildNextHint` 生成与当前状态匹配的下一步调用提示（`hint`），引导 LLM 正确使用 `subagent` 与 `subagent_ctl`。

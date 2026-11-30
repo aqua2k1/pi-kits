@@ -1,12 +1,13 @@
 import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   DefaultPackageManager,
   getAgentDir,
   parseFrontmatter,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { type Static, Type } from "typebox";
+import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
 
 export const SUBAGENT_DEFAULT_EXTENSIONS = [
@@ -14,21 +15,27 @@ export const SUBAGENT_DEFAULT_EXTENSIONS = [
   "builtin:tool-search",
 ] as const;
 
+export const BUILTIN_AGENTS_DIR = fileURLToPath(
+  new URL("./agents", import.meta.url),
+);
+
 const MAX_FILE_BYTES = 64 * 1024;
 
-const NonEmptyString = Type.With(Type.String({ pattern: "\\S" }), {
-  description: "must be a non-empty string",
-});
-const BooleanField = Type.With(Type.Boolean(), {
-  description: "must be a boolean",
-});
-const ToolListField = Type.With(
-  Type.Union([Type.String(), Type.Array(Type.String())]),
-  { description: "must be a CSV string or string array" },
+const Nullable = <T extends TSchema>(schema: T, description: string) =>
+  Type.With(Type.Union([schema, Type.Null()]), { description });
+
+const NonEmptyString = Nullable(
+  Type.String({ pattern: "\\S" }),
+  "must be a non-empty string",
 );
-const PromptModeField = Type.With(
+const BooleanField = Nullable(Type.Boolean(), "must be a boolean");
+const ToolListField = Nullable(
+  Type.Union([Type.String(), Type.Array(Type.String())]),
+  "must be a CSV string or string array",
+);
+const PromptModeField = Nullable(
   Type.Union([Type.Literal("replace"), Type.Literal("append")]),
-  { description: "must be replace or append" },
+  "must be replace or append",
 );
 const ExtensionSourceString = Type.String({
   minLength: 1,
@@ -45,9 +52,9 @@ const WorkerExtensionSourceSchema = Type.Union([
   ),
 ]);
 export type WorkerExtensionSource = Static<typeof WorkerExtensionSourceSchema>;
-const ExtensionsField = Type.With(
+const ExtensionsField = Nullable(
   Type.Array(WorkerExtensionSourceSchema, { uniqueItems: true }),
-  { description: "must be a valid extension source list" },
+  "must be a valid extension source list",
 );
 
 const AgentFrontmatterSchema = Type.Object({
@@ -64,6 +71,51 @@ const AgentFrontmatterSchema = Type.Object({
   extensions: Type.Optional(ExtensionsField),
 });
 
+type FrontmatterFields = Static<typeof AgentFrontmatterSchema>;
+type FrontmatterKey = keyof FrontmatterFields;
+
+export type AgentSource = "builtin" | "global" | "project";
+
+export interface LayerRef {
+  readonly path: string;
+  readonly source: AgentSource;
+}
+
+export interface RawLayer extends LayerRef {
+  readonly text: string;
+}
+
+interface AgentFields {
+  description: string;
+  displayName: string;
+  model: string;
+  thinking: string;
+  enabled: boolean;
+  runInBackground: boolean;
+  promptMode: "replace" | "append";
+  inheritContext: boolean;
+  tools: string[];
+  disallowedTools: string[];
+  extensions: WorkerExtensionSource[];
+  systemPrompt: string;
+}
+
+type FrontmatterFieldKey = Exclude<keyof AgentFields, "systemPrompt">;
+
+/** Three-state patch value: undefined inherits, null clears, T overrides. */
+export type PatchValue<T> = T | null | undefined;
+
+export type AgentPatch = {
+  readonly [K in keyof AgentFields]?: PatchValue<AgentFields[K]>;
+};
+
+export interface AgentLayer {
+  readonly name: string;
+  readonly source: AgentSource;
+  readonly sourcePath: string;
+  readonly patch: AgentPatch;
+}
+
 export interface AgentDefinition {
   name: string;
   description: string;
@@ -78,8 +130,9 @@ export interface AgentDefinition {
   tools?: string[];
   disallowedTools?: string[];
   extensions?: WorkerExtensionSource[];
-  source: "global" | "project";
+  source: AgentSource;
   sourcePath: string;
+  sourcePaths: string[];
 }
 
 function parseToolNames(
@@ -100,12 +153,92 @@ function parseToolNames(
   return [...new Set(names)];
 }
 
-/** Markdown agent definitions with flattened frontmatter settings. */
-export function parseAgentDefinition(
+function normalizeExtensions(
+  entries: readonly WorkerExtensionSource[],
+): WorkerExtensionSource[] {
+  return entries.map((entry) =>
+    typeof entry === "string"
+      ? entry.trim()
+      : {
+          source: entry.source.trim(),
+          extensions: entry.extensions.map((ext) => ext.trim()),
+        },
+  );
+}
+
+interface AnyFieldSpec {
+  readonly key: FrontmatterFieldKey;
+  readonly from: FrontmatterKey;
+  readonly normalize: (
+    value: unknown,
+    fail: (reason: string) => never,
+  ) => unknown;
+}
+
+function fieldSpec<K extends FrontmatterFieldKey, F extends FrontmatterKey>(
+  key: K,
+  from: F,
+  normalize: (
+    value: NonNullable<FrontmatterFields[F]>,
+    fail: (reason: string) => never,
+  ) => AgentFields[K],
+): AnyFieldSpec {
+  return {
+    key,
+    from,
+    normalize: (value, fail) =>
+      normalize(value as NonNullable<FrontmatterFields[F]>, fail),
+  };
+}
+
+const trim = (value: string) => value.trim();
+const identity = <T>(value: T) => value;
+
+const FIELD_SPECS: readonly AnyFieldSpec[] = [
+  fieldSpec("description", "description", trim),
+  fieldSpec("displayName", "display_name", trim),
+  fieldSpec("model", "model", trim),
+  fieldSpec("thinking", "thinking", trim),
+  fieldSpec("enabled", "enabled", identity),
+  fieldSpec("runInBackground", "run_in_background", identity),
+  fieldSpec("promptMode", "prompt_mode", identity),
+  fieldSpec("inheritContext", "inherit_context", identity),
+  fieldSpec("tools", "tools", (value, fail) =>
+    parseToolNames(value, "tools", fail),
+  ),
+  fieldSpec("disallowedTools", "disallowed_tools", (value, fail) =>
+    parseToolNames(value, "disallowed_tools", fail),
+  ),
+  fieldSpec("extensions", "extensions", normalizeExtensions),
+];
+
+const PATCH_KEYS: readonly (keyof AgentFields)[] = [
+  ...FIELD_SPECS.map((spec) => spec.key),
+  "systemPrompt",
+];
+
+function combineValue<T>(
+  base: PatchValue<T>,
+  next: PatchValue<T>,
+): PatchValue<T> {
+  return next === undefined ? base : next;
+}
+
+/** Associative patch composition: undefined inherits, null clears, value overrides. */
+export function composePatch(base: AgentPatch, next: AgentPatch): AgentPatch {
+  const entries = PATCH_KEYS.flatMap((key) => {
+    const merged = combineValue(base[key], next[key]);
+    return merged === undefined ? [] : [[key, merged] as const];
+  });
+  return Object.fromEntries(entries) as AgentPatch;
+}
+
+/** Parse a single agent markdown layer into a mergeable patch (without cross-layer checks). */
+export function parseAgentLayer(
   text: string,
   sourcePath: string,
-  source: AgentDefinition["source"],
-): AgentDefinition {
+  source: AgentSource,
+): AgentLayer {
   function fail(reason: string): never {
     throw new Error(`Invalid agent ${sourcePath}: ${reason}`);
   }
@@ -151,63 +284,92 @@ export function parseAgentDefinition(
     fail(`${field} ${description ?? "does not match the schema"}`);
   }
   const systemPrompt = body.trim();
-  const promptMode = fields.prompt_mode;
-  if ((promptMode ?? "replace") === "replace" && !systemPrompt) {
-    fail("replace prompt_mode requires a non-empty agent body");
-  }
-  const tools =
-    fields.tools !== undefined
-      ? parseToolNames(fields.tools, "tools", fail)
-      : undefined;
-  const disallowedTools =
-    fields.disallowed_tools !== undefined
-      ? parseToolNames(fields.disallowed_tools, "disallowed_tools", fail)
-      : undefined;
-  const extensions =
-    fields.extensions !== undefined
-      ? fields.extensions.map((entry) =>
-          typeof entry === "string"
-            ? entry.trim()
-            : {
-                source: entry.source.trim(),
-                extensions: entry.extensions.map((ext) => ext.trim()),
-              },
-        )
-      : undefined;
+  const patchEntries: Array<readonly [keyof AgentFields, unknown]> = [
+    ...FIELD_SPECS.flatMap((spec) => {
+      const raw = fields[spec.from];
+      if (raw === undefined) return [];
+      const value = raw === null ? null : spec.normalize(raw, fail);
+      return [[spec.key, value] as const];
+    }),
+    ...(systemPrompt ? ([["systemPrompt", systemPrompt]] as const) : []),
+  ];
   return {
     name,
-    description: fields.description?.trim() ?? name,
-    displayName: fields.display_name?.trim(),
-    model: fields.model?.trim(),
-    thinking: fields.thinking?.trim(),
-    systemPrompt,
-    enabled: fields.enabled ?? true,
-    runInBackground: fields.run_in_background,
-    ...(promptMode !== undefined ? { promptMode } : {}),
-    ...(fields.inherit_context !== undefined
-      ? { inheritContext: fields.inherit_context }
-      : {}),
-    ...(tools !== undefined ? { tools } : {}),
-    ...(disallowedTools !== undefined ? { disallowedTools } : {}),
-    ...(extensions !== undefined ? { extensions } : {}),
     source,
     sourcePath,
+    patch: Object.fromEntries(patchEntries) as AgentPatch,
   };
 }
 
-/** Read afresh per invocation. A project definition replaces the whole global one. */
-export function loadAgentDefinitions(
-  cwd: string,
-  agentDir = getAgentDir(),
-): Map<string, AgentDefinition> {
-  const files = new Map<
-    string,
-    { path: string; source: AgentDefinition["source"] }
-  >();
-  for (const [dir, source] of [
-    [join(agentDir, "agents"), "global"],
-    [join(cwd, ".pi", "agent", "agents"), "project"],
-  ] as const) {
+/** Strip null resets, apply defaults, and validate cross-layer invariants. */
+export function finalizeAgent(
+  merged: AgentPatch,
+  meta: {
+    readonly name: string;
+    readonly source: AgentSource;
+    readonly sourcePath: string;
+    readonly sourcePaths: readonly string[];
+  },
+): AgentDefinition {
+  const resolved = Object.fromEntries(
+    PATCH_KEYS.flatMap((key) => {
+      const value = merged[key];
+      return value === undefined || value === null
+        ? []
+        : [[key, value] as const];
+    }),
+  ) as Partial<AgentFields>;
+  const systemPrompt = resolved.systemPrompt ?? "";
+  if ((resolved.promptMode ?? "replace") === "replace" && !systemPrompt) {
+    throw new Error(
+      `Invalid agent ${meta.sourcePath}: replace prompt_mode requires a non-empty agent body`,
+    );
+  }
+  return {
+    ...resolved,
+    name: meta.name,
+    description: resolved.description ?? meta.name,
+    systemPrompt,
+    enabled: resolved.enabled ?? true,
+    source: meta.source,
+    sourcePath: meta.sourcePath,
+    sourcePaths: [...meta.sourcePaths],
+  };
+}
+
+/** Merge ordered agent layers (lowest to highest priority) into a finalized definition. */
+export function mergeAgentLayers(
+  layers: readonly AgentLayer[],
+): AgentDefinition {
+  if (!layers.length) {
+    throw new Error("Cannot merge empty agent layer list");
+  }
+  const merged = layers
+    .map((layer) => layer.patch)
+    .reduce<AgentPatch>(composePatch, {});
+  const top = layers[layers.length - 1];
+  return finalizeAgent(merged, {
+    name: top.name,
+    source: top.source,
+    sourcePath: top.sourcePath,
+    sourcePaths: layers.map((layer) => layer.sourcePath),
+  });
+}
+
+/** Parse a standalone markdown agent definition with flattened frontmatter settings. */
+export function parseAgentDefinition(
+  text: string,
+  sourcePath: string,
+  source: AgentSource,
+): AgentDefinition {
+  return mergeAgentLayers([parseAgentLayer(text, sourcePath, source)]);
+}
+
+function discoverLayerRefs(
+  sources: readonly { readonly dir: string; readonly source: AgentSource }[],
+): Map<string, LayerRef[]> {
+  const grouped = new Map<string, LayerRef[]>();
+  for (const { dir, source } of sources) {
     let entries: Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -228,44 +390,67 @@ export function loadAgentDefinitions(
         throw new Error(`Duplicate agent name in ${dir}: ${entry.name}`);
       }
       seen.add(key);
-      files.set(key, { path: join(dir, entry.name), source });
+      const list = grouped.get(key) ?? [];
+      list.push({ path: join(dir, entry.name), source });
+      grouped.set(key, list);
     }
   }
-  const agents = new Map<string, AgentDefinition>();
-  // Resolve precedence before reading: replaced global contents are irrelevant.
-  for (const [key, { path, source }] of files) {
-    let text: string;
-    try {
-      const info = statSync(path);
-      if (!info.isFile()) {
-        throw new Error(`Agent path is not a regular file: ${path}`);
-      }
-      if (info.size > MAX_FILE_BYTES) {
-        throw new Error(`Agent file exceeds 64 KiB: ${path}`);
-      }
-      text = readFileSync(path, "utf8");
-    } catch (cause) {
-      if (
-        cause instanceof Error &&
-        (cause.message.includes("exceeds 64 KiB") ||
-          cause.message.includes("not a regular file"))
-      ) {
-        throw cause;
-      }
-      const detail = cause instanceof Error ? cause.message : String(cause);
-      throw new Error(`Cannot read agent file ${path}: ${detail}`, { cause });
+  return grouped;
+}
+
+function readLayerFile(ref: LayerRef): RawLayer {
+  try {
+    const info = statSync(ref.path);
+    if (!info.isFile()) {
+      throw new Error(`Agent path is not a regular file: ${ref.path}`);
     }
-    agents.set(key, parseAgentDefinition(text, path, source));
+    if (info.size > MAX_FILE_BYTES) {
+      throw new Error(`Agent file exceeds 64 KiB: ${ref.path}`);
+    }
+    return { ...ref, text: readFileSync(ref.path, "utf8") };
+  } catch (cause) {
+    if (
+      cause instanceof Error &&
+      (cause.message.includes("exceeds 64 KiB") ||
+        cause.message.includes("not a regular file"))
+    ) {
+      throw cause;
+    }
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`Cannot read agent file ${ref.path}: ${detail}`, { cause });
   }
-  return agents;
+}
+
+/** Read afresh per invocation. Layers merge in priority order: project > global > builtin. */
+export function loadAgentDefinitions(
+  cwd: string,
+  agentDir = getAgentDir(),
+  builtinDir = BUILTIN_AGENTS_DIR,
+): Map<string, AgentDefinition> {
+  const refsByKey = discoverLayerRefs([
+    { dir: builtinDir, source: "builtin" },
+    { dir: join(agentDir, "agents"), source: "global" },
+    { dir: join(cwd, ".pi", "agent", "agents"), source: "project" },
+  ]);
+  return new Map(
+    [...refsByKey.entries()].map(([key, refs]) => [
+      key,
+      mergeAgentLayers(
+        refs
+          .map(readLayerFile)
+          .map(({ text, path, source }) => parseAgentLayer(text, path, source)),
+      ),
+    ]),
+  );
 }
 
 export function resolveAgentDefinition(
   cwd: string,
   name: string,
   agentDir = getAgentDir(),
+  builtinDir = BUILTIN_AGENTS_DIR,
 ): AgentDefinition {
-  const definitions = loadAgentDefinitions(cwd, agentDir);
+  const definitions = loadAgentDefinitions(cwd, agentDir, builtinDir);
   const agent = definitions.get(name.toLowerCase());
   if (!agent) {
     const available = [...definitions.values()]
@@ -289,11 +474,12 @@ export const BASE_AGENT_PARAMETER_DESCRIPTION =
 export function formatAvailableAgents(
   cwd: string,
   agentDir = getAgentDir(),
+  builtinDir = BUILTIN_AGENTS_DIR,
 ): string {
   try {
-    const enabled = [...loadAgentDefinitions(cwd, agentDir).values()].filter(
-      (agent) => agent.enabled,
-    );
+    const enabled = [
+      ...loadAgentDefinitions(cwd, agentDir, builtinDir).values(),
+    ].filter((agent) => agent.enabled);
     if (!enabled.length) return "";
     return ` Configured agents: ${enabled.map((agent) => `${agent.name} (${agent.description})`).join(", ")}.`;
   } catch {
@@ -304,8 +490,9 @@ export function formatAvailableAgents(
 export function formatAgentParameterDescription(
   cwd: string,
   agentDir = getAgentDir(),
+  builtinDir = BUILTIN_AGENTS_DIR,
 ): string {
-  return `${BASE_AGENT_PARAMETER_DESCRIPTION}${formatAvailableAgents(cwd, agentDir)}`;
+  return `${BASE_AGENT_PARAMETER_DESCRIPTION}${formatAvailableAgents(cwd, agentDir, builtinDir)}`;
 }
 
 type ResolvedExtensions = Awaited<

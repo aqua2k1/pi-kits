@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  composePatch,
   formatAvailableAgents,
   loadAgentDefinitions,
   parseAgentDefinition,
+  parseAgentLayer,
   resolveAgentDefinition,
   resolveWorkerExtensions,
 } from "./config.ts";
@@ -19,50 +21,207 @@ function fixture(t: TestContext) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cwd = join(dir, "project");
   const agentDir = join(dir, "agent");
+  const builtinDir = join(dir, "builtin");
   return {
     cwd,
     agentDir,
-    file(scope: "global" | "project", name: string, body: string) {
+    builtinDir,
+    file(scope: "builtin" | "global" | "project", name: string, body: string) {
       const target =
-        scope === "global"
-          ? join(agentDir, "agents")
-          : join(cwd, ".pi", "agent", "agents");
+        scope === "builtin"
+          ? builtinDir
+          : scope === "global"
+            ? join(agentDir, "agents")
+            : join(cwd, ".pi", "agent", "agents");
       mkdirSync(target, { recursive: true });
-      writeFileSync(join(target, name), body);
+      const filePath = join(target, name);
+      writeFileSync(filePath, body);
+      return filePath;
     },
   };
 }
 
-test("agent discovery has no built-ins and project agents override global agents case-insensitively", (t) => {
+test("agent layers merge case-insensitively with priority project > global > builtin", (t) => {
   const f = fixture(t);
-  assert.equal(loadAgentDefinitions(f.cwd, f.agentDir).size, 0);
+  assert.equal(loadAgentDefinitions(f.cwd, f.agentDir, f.builtinDir).size, 0);
   assert.throws(
-    () => resolveAgentDefinition(f.cwd, "Explore", f.agentDir),
+    () => resolveAgentDefinition(f.cwd, "Explore", f.agentDir, f.builtinDir),
     /Unknown subagent type/,
   );
 
-  f.file(
+  const builtinPath = f.file(
+    "builtin",
+    "reviewer.md",
+    `---
+description: Builtin reviewer
+display_name: Builtin Reviewer
+model: builtin-model
+thinking: low
+tools: [read, grep]
+disallowed_tools: [write]
+prompt_mode: append
+---
+Builtin prompt`,
+  );
+  const globalPath = f.file(
     "global",
     "Reviewer.md",
-    "---\nmodel: global-model\nthinking: high\ntools: read\nprompt_mode: append\n---\nGlobal prompt",
+    `---
+model: global-model
+thinking: high
+tools: [read]
+---`,
   );
   f.file("global", "other.md", "Other prompt");
-  f.file(
+  const projectPath = f.file(
     "project",
     "reviewer.md",
-    "---\ndescription: Project reviewer\n---\nProject prompt",
+    `---
+description: Project reviewer
+---
+Project prompt`,
   );
 
-  const agents = loadAgentDefinitions(f.cwd, f.agentDir);
+  const agents = loadAgentDefinitions(f.cwd, f.agentDir, f.builtinDir);
   assert.equal(agents.size, 2);
-  const reviewer = resolveAgentDefinition(f.cwd, "REVIEWER", f.agentDir);
+  const reviewer = resolveAgentDefinition(
+    f.cwd,
+    "REVIEWER",
+    f.agentDir,
+    f.builtinDir,
+  );
   assert.equal(reviewer.source, "project");
+  assert.equal(reviewer.sourcePath, projectPath);
+  assert.deepEqual(reviewer.sourcePaths, [
+    builtinPath,
+    globalPath,
+    projectPath,
+  ]);
+  assert.equal(reviewer.description, "Project reviewer");
+  assert.equal(reviewer.displayName, "Builtin Reviewer");
+  assert.equal(reviewer.model, "global-model");
+  assert.equal(reviewer.thinking, "high");
+  assert.deepEqual(reviewer.tools, ["read"]);
+  assert.deepEqual(reviewer.disallowedTools, ["write"]);
+  assert.equal(reviewer.promptMode, "append");
   assert.equal(reviewer.systemPrompt, "Project prompt");
-  assert.equal(reviewer.model, undefined);
-  assert.equal(reviewer.tools, undefined);
   assert.equal(
-    formatAvailableAgents(f.cwd, f.agentDir),
-    " Configured agents: other (other), reviewer (Project reviewer).",
+    formatAvailableAgents(f.cwd, f.agentDir, f.builtinDir),
+    " Configured agents: reviewer (Project reviewer), other (other).",
+  );
+});
+
+test("blank higher-layer body inherits lower-layer body and can disable builtin agents", (t) => {
+  const f = fixture(t);
+  f.file(
+    "builtin",
+    "explorer.md",
+    "---\ndescription: Code explorer\nmodel: builtin-model\n---\nExplore read-only.",
+  );
+  f.file("global", "explorer.md", "---\nmodel: fast-model\n---\n   ");
+
+  const resolved = resolveAgentDefinition(
+    f.cwd,
+    "explorer",
+    f.agentDir,
+    f.builtinDir,
+  );
+  assert.equal(resolved.source, "global");
+  assert.equal(resolved.model, "fast-model");
+  assert.equal(resolved.description, "Code explorer");
+  assert.equal(resolved.systemPrompt, "Explore read-only.");
+
+  f.file("project", "explorer.md", "---\nenabled: false\n---\n");
+  assert.throws(
+    () => resolveAgentDefinition(f.cwd, "explorer", f.agentDir, f.builtinDir),
+    /Subagent type is disabled: explorer/,
+  );
+  assert.equal(formatAvailableAgents(f.cwd, f.agentDir, f.builtinDir), "");
+});
+
+test("YAML null explicitly resets lower-layer fields and composePatch is associative", (t) => {
+  const f = fixture(t);
+  f.file(
+    "builtin",
+    "worker.md",
+    `---
+description: Builtin worker
+display_name: Worker
+model: builtin-model
+thinking: high
+tools: [read, grep]
+disallowed_tools: [write]
+extensions: [builtin:tool-search]
+run_in_background: false
+inherit_context: true
+prompt_mode: append
+enabled: false
+---
+Builtin body`,
+  );
+  f.file(
+    "global",
+    "worker.md",
+    `---
+model: null
+thinking: ~
+tools:
+disallowed_tools: null
+extensions: null
+run_in_background: null
+inherit_context: null
+display_name: null
+description: null
+enabled: null
+---`,
+  );
+
+  const worker = resolveAgentDefinition(
+    f.cwd,
+    "worker",
+    f.agentDir,
+    f.builtinDir,
+  );
+  assert.equal(worker.description, "worker");
+  assert.equal(worker.displayName, undefined);
+  assert.equal(worker.model, undefined);
+  assert.equal(worker.thinking, undefined);
+  assert.equal(worker.tools, undefined);
+  assert.equal(worker.disallowedTools, undefined);
+  assert.equal(worker.extensions, undefined);
+  assert.equal(worker.runInBackground, undefined);
+  assert.equal(worker.inheritContext, undefined);
+  assert.equal(worker.enabled, true);
+  assert.equal(worker.promptMode, "append");
+  assert.equal(worker.systemPrompt, "Builtin body");
+
+  // Resetting prompt_mode to null falls back to replace, requiring a non-empty merged body.
+  f.file("builtin", "append-only.md", "---\nprompt_mode: append\n---\n");
+  f.file("project", "append-only.md", "---\nprompt_mode: null\n---\n");
+  assert.throws(
+    () => loadAgentDefinitions(f.cwd, f.agentDir, f.builtinDir),
+    /replace prompt_mode requires a non-empty agent body/,
+  );
+
+  // Associativity check: compose(compose(a, b), c) === compose(a, compose(b, c))
+  const a = parseAgentLayer(
+    "---\nmodel: m1\nthinking: low\ntools: [read]\n---\nA",
+    "/builtin/x.md",
+    "builtin",
+  ).patch;
+  const b = parseAgentLayer(
+    "---\nmodel: null\nthinking: high\n---\n",
+    "/global/x.md",
+    "global",
+  ).patch;
+  const c = parseAgentLayer(
+    "---\nthinking: null\ntools: [bash]\n---\nC",
+    "/project/x.md",
+    "project",
+  ).patch;
+  assert.deepEqual(
+    composePatch(composePatch(a, b), c),
+    composePatch(a, composePatch(b, c)),
   );
 });
 
