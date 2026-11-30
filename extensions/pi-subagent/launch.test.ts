@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { useAgentDir } from "../../tests/helpers/agent-dir.ts";
@@ -80,14 +80,10 @@ Explore`,
   );
 });
 
-test("prepareWorkerLaunch inherits host APPEND_SYSTEM.md in append mode and clears it in replace mode", async (t) => {
+test("prepareWorkerLaunch combines hostAppendSystemPrompt in append mode and clears it in replace mode", async (t) => {
   const agentDir = useAgentDir(t);
   const cwd = join(agentDir, "project");
   mkdirSync(cwd, { recursive: true });
-  writeFileSync(
-    join(agentDir, "APPEND_SYSTEM.md"),
-    "Use fd and rg for file search.\n",
-  );
 
   const appendAgent = parseAgentDefinition(
     "---\nprompt_mode: append\n---\nComplete the task.",
@@ -97,8 +93,8 @@ test("prepareWorkerLaunch inherits host APPEND_SYSTEM.md in append mode and clea
   const appendLaunch = await prepareWorkerLaunch({
     sessionKey: "s1",
     cwd,
-    agentDir,
     agent: appendAgent,
+    hostAppendSystemPrompt: "Use fd and rg for file search.\n",
     supportsView: false,
     extensionAllowlist: [],
   });
@@ -123,8 +119,8 @@ test("prepareWorkerLaunch inherits host APPEND_SYSTEM.md in append mode and clea
   const replaceLaunch = await prepareWorkerLaunch({
     sessionKey: "s2",
     cwd,
-    agentDir,
     agent: replaceAgent,
+    hostAppendSystemPrompt: "Use fd and rg for file search.",
     supportsView: false,
     extensionAllowlist: [],
   });

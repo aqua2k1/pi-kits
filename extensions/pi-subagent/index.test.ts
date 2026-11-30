@@ -160,7 +160,7 @@ test("both tools share the pi-subagent namespace and dynamically surface configu
   ).properties?.agent;
   assert.match(
     agentProp?.description ?? "",
-    /^Agent profile name; omit for a default session\. Configured agents: .*explore \(Fast codebase search\)/,
+    /^Agent profile name; required when starting a new session \(omit when steering or resuming by id\)\. Configured agents: .*explore \(Fast codebase search\)/,
   );
   assert.match(agentProp?.description ?? "", /web \(/);
   assert.match(agentProp?.description ?? "", /worker \(/);
@@ -229,17 +229,32 @@ test("subagent tool routes omit-id to spawn and with-id to send; subagent_ctl ro
   assert.ok(subagent && ctl);
   const ctx = { cwd, mode: "print", hasUI: false } as ExtensionToolContext;
 
-  // 1. Spawn (no id)
-  assert.equal(Value.Check(subagent.parameters, { prompt: "Find bugs" }), true);
+  // 1. Spawn (no id) requires agent and forwards host appendSystemPrompt
+  await capture.hookHandlers.get("before_agent_start")?.({
+    systemPromptOptions: {
+      sections: {},
+      appendSystemPrompt: "Host append guidance.",
+    },
+  });
+  await assert.rejects(
+    subagent.execute("c0", { prompt: "Find bugs" }, undefined, undefined, ctx),
+    /Missing required parameter 'agent'/,
+  );
+  assert.equal(
+    Value.Check(subagent.parameters, { prompt: "Find bugs", agent: "explore" }),
+    true,
+  );
   const spawnRes = await subagent.execute(
     "c1",
-    { prompt: "Find bugs" },
+    { prompt: "Find bugs", agent: "explore" },
     undefined,
     undefined,
     ctx,
   );
   assert.equal(spawned.length, 1);
   assert.equal(spawned[0].prompt, "Find bugs");
+  assert.equal(spawned[0].agent?.name, "explore");
+  assert.equal(spawned[0].hostAppendSystemPrompt, "Host append guidance.");
   assert.equal(spawned[0].cwd, cwd);
   assert.equal((spawnRes.details as AgentSnapshot).id, "sub-1");
 

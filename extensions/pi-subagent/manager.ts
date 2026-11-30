@@ -151,6 +151,7 @@ export interface SpawnOptions {
   model?: string;
   thinking?: string;
   agent?: AgentDefinition;
+  hostAppendSystemPrompt?: string;
   context?: unknown;
   parentSession?: ParentSessionSnapshot;
 }

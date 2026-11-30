@@ -175,6 +175,7 @@ export function registerSubagents(
   let manager: SubagentManager | undefined;
   let status: SubagentStatusWidget | undefined;
   let context: ExtensionContext | undefined;
+  let hostAppendSystemPrompt = "";
   let shutdown: Promise<void> | undefined;
 
   const getManager = (ctx?: ExtensionContext) => {
@@ -248,6 +249,7 @@ export function registerSubagents(
   });
 
   pi.on("before_agent_start", (event) => {
+    hostAppendSystemPrompt = event.systemPromptOptions.appendSystemPrompt ?? "";
     applySubagentPrompt(
       event.systemPromptOptions.sections,
       loadSubagentGuidance(),
@@ -346,21 +348,25 @@ export function registerSubagents(
             { cause },
           );
         }
-        const agent = params.agent
-          ? resolveAgentDefinition(ctx.cwd, params.agent)
-          : undefined;
+        if (!params.agent?.trim()) {
+          throw new Error(
+            `Missing required parameter 'agent' when starting a new subagent session.${formatAvailableAgents(ctx.cwd)}`,
+          );
+        }
+        const agent = resolveAgentDefinition(ctx.cwd, params.agent);
         const snapshot = current.spawn({
           context: ctx.sessionManager,
           agent,
+          hostAppendSystemPrompt: hostAppendSystemPrompt || undefined,
           prompt: params.prompt,
           description: params.description,
           cwd,
           model:
-            agent?.model ??
+            agent.model ??
             (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined),
-          thinking: agent?.thinking ?? pi.getThinkingLevel(),
+          thinking: agent.thinking ?? pi.getThinkingLevel(),
         });
-        if ((agent?.runInBackground ?? params.background) !== false) {
+        if ((agent.runInBackground ?? params.background) !== false) {
           return toolResult(snapshot);
         }
         return toolResult(
@@ -467,6 +473,7 @@ export function registerSubagents(
     status?.dispose();
     status = undefined;
     context = undefined;
+    hostAppendSystemPrompt = "";
     if (!current) return;
     shutdown = (async () => {
       for (let attempt = 0; ; attempt++) {

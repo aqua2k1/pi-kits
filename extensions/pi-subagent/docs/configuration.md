@@ -15,7 +15,7 @@
 | Agent `thinking` | string | 父会话等级 | 非空白；传递给子 Pi 的 `--thinking` 参数 |
 | Agent `enabled` | boolean | `true` | 控制该角色是否可用 |
 | Agent `run_in_background` | boolean | 调用值，再取 `true` | 创建和续跑均优先采用角色定义；`false` 等待本轮结束 |
-| Agent `prompt_mode` | string | `replace` | `replace` 替换基础系统提示词并清空宿主 `APPEND_SYSTEM.md`（要求正文非空）；`append` 保留基础系统提示词与宿主 `APPEND_SYSTEM.md`，再追加正文 |
+| Agent `prompt_mode` | string | `replace` | `replace` 替换基础系统提示词并清空宿主 `appendSystemPrompt`（要求正文非空）；`append` 保留基础系统提示词与父会话当前生效的 `appendSystemPrompt`，再追加正文 |
 | Agent `inherit_context` | boolean | `false` | 创建入队前冻结父 Pi 当前分支并生成独立克隆会话文件 |
 | Agent `tools` | string 或 string[] | Pi 默认工具 | 逗号分隔或字符串数组；`none` 或空数组禁用全部工具 |
 | Agent `disallowed_tools` | string 或 string[] | 无额外排除 | 与 `tools` 相同的列表语法，排除指定工具 |

@@ -453,7 +453,7 @@ export function resolveAgentDefinition(
 }
 
 export const BASE_AGENT_PARAMETER_DESCRIPTION =
-  "Agent profile name; omit for a default session.";
+  "Agent profile name; required when starting a new session (omit when steering or resuming by id).";
 
 /** Summarize enabled agents for dynamic tool descriptions via prepareLoadout. */
 export function formatAvailableAgents(

@@ -1,11 +1,7 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  getAgentDir,
-  SessionManager,
-  SettingsManager,
-} from "@earendil-works/pi-coding-agent";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createClonedSession } from "./clone.ts";
 import {
   type AgentDefinition,
@@ -24,7 +20,6 @@ export type WorkerLaunchConfig = Omit<
   readonly supportsView: boolean;
   readonly executable?: string;
   readonly extensionAllowlist?: readonly WorkerExtensionSource[];
-  readonly agentDir?: string;
 };
 
 const VALUE_FLAGS = [
@@ -35,37 +30,12 @@ const VALUE_FLAGS = [
   ["appendPath", "--append-system-prompt"],
 ] as const;
 
-function readHostAppendPrompt(
-  cwd: string,
-  agentDir = getAgentDir(),
-): string | undefined {
-  const projectPath = join(cwd, ".pi", "APPEND_SYSTEM.md");
-  const candidates = [
-    ...(existsSync(projectPath) &&
-    SettingsManager.create(cwd, agentDir).isProjectTrusted()
-      ? [projectPath]
-      : []),
-    ...(existsSync(join(agentDir, "APPEND_SYSTEM.md"))
-      ? [join(agentDir, "APPEND_SYSTEM.md")]
-      : []),
-  ];
-  for (const path of candidates) {
-    const text = readFileSync(path, "utf8").trim();
-    if (text) return text;
-  }
-  return undefined;
-}
-
 function preparePromptFiles(
   agent: AgentDefinition,
-  cwd: string,
-  agentDir?: string,
+  hostAppendSystemPrompt?: string,
 ) {
   if (agent.promptMode === "append") {
-    const content = [
-      readHostAppendPrompt(cwd, agentDir),
-      agent.systemPrompt.trim(),
-    ]
+    const content = [hostAppendSystemPrompt?.trim(), agent.systemPrompt.trim()]
       .filter(Boolean)
       .join("\n\n");
     if (!content) return {};
@@ -149,7 +119,7 @@ export async function prepareWorkerLaunch(cfg: WorkerLaunchConfig) {
           id: `subagent-${cfg.sessionKey}`,
         }).getSessionFile());
   const prompt = cfg.agent
-    ? preparePromptFiles(cfg.agent, cfg.cwd, cfg.agentDir)
+    ? preparePromptFiles(cfg.agent, cfg.hostAppendSystemPrompt)
     : {};
   return {
     argv: buildWorkerArgv({ ...cfg, extensions, sessionPath, ...prompt }),
