@@ -27,6 +27,7 @@ import {
   createSubagentManager,
   type SubagentManager,
 } from "./manager.ts";
+import { applySubagentPrompt, loadSubagentGuidance } from "./prompt.ts";
 import { formatProgressLine, formatSnapshotText } from "./ui/presentation.ts";
 import {
   renderSubagentNotification,
@@ -244,6 +245,13 @@ export function registerSubagents(
     context = ctx;
     agentParameter.description = formatAgentParameterDescription(ctx.cwd);
     if (ctx.mode === "tui") status?.bind(ctx.ui);
+  });
+
+  pi.on("before_agent_start", (event) => {
+    applySubagentPrompt(
+      event.systemPromptOptions.sections,
+      loadSubagentGuidance(),
+    );
   });
 
   pi.registerTool(

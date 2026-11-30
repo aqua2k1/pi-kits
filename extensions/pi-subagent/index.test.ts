@@ -110,6 +110,12 @@ test("subagent registers two tools everywhere by default (falling back to subpro
   subagentExtension(active.pi);
   assert.deepEqual(active.tools, ["subagent", "subagent_ctl"]);
   assert.deepEqual(active.commands, ["subagent:views"]);
+  assert.ok(active.hooks.includes("before_agent_start"));
+  const sections: Record<string, string> = {};
+  active.hookHandlers.get("before_agent_start")?.({
+    systemPromptOptions: { sections },
+  });
+  assert.ok(sections.subagent?.includes("subagent"));
   assert.equal(resolveExecutor(process.env).id, "subprocess");
 
   // Worker recursion guard
@@ -117,6 +123,7 @@ test("subagent registers two tools everywhere by default (falling back to subpro
   const worker = registrations();
   subagentExtension(worker.pi);
   assert.deepEqual(worker.tools, []);
+  assert.deepEqual(worker.hooks, []);
 });
 
 test("both tools share the pi-subagent namespace and dynamically surface configured agents", async (t) => {
@@ -124,7 +131,7 @@ test("both tools share the pi-subagent namespace and dynamically surface configu
   const agentsDir = join(cwd, ".pi", "agent", "agents");
   mkdirSync(agentsDir, { recursive: true });
   writeFileSync(
-    join(agentsDir, "explorer.md"),
+    join(agentsDir, "explore.md"),
     "---\ndescription: Fast codebase search\n---\nExplore",
   );
 
@@ -144,17 +151,19 @@ test("both tools share the pi-subagent namespace and dynamically surface configu
   const loadoutChanges = subagent.prepareLoadout?.({} as ToolLoadout);
   assert.match(
     loadoutChanges?.descriptions?.subagent ?? "",
-    /Configured agents: explorer \(Fast codebase search\)/,
+    /Configured agents: .*explore \(Fast codebase search\)/,
   );
   const agentProp = (
     subagent.parameters as {
       properties?: { agent?: { description?: string } };
     }
   ).properties?.agent;
-  assert.equal(
-    agentProp?.description,
-    "Agent profile name; omit for a default session. Configured agents: explorer (Fast codebase search).",
+  assert.match(
+    agentProp?.description ?? "",
+    /^Agent profile name; omit for a default session\. Configured agents: .*explore \(Fast codebase search\)/,
   );
+  assert.match(agentProp?.description ?? "", /web \(/);
+  assert.match(agentProp?.description ?? "", /worker \(/);
 });
 
 test("subagent tool routes omit-id to spawn and with-id to send; subagent_ctl routes wait/status/stop", async (t) => {

@@ -1,22 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  type ExtensionContext,
-  SessionManager,
-} from "@earendil-works/pi-coding-agent";
-import {
-  captureParentSession,
-  createClonedSession,
-  type ParentSessionSnapshot,
-} from "./clone.ts";
-import {
-  type AgentDefinition,
-  resolveWorkerExtensions,
-  SUBAGENT_DEFAULT_EXTENSIONS,
-  type WorkerExtensionSource,
-} from "./config.ts";
+import { rmSync } from "node:fs";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { captureParentSession, type ParentSessionSnapshot } from "./clone.ts";
+import type { AgentDefinition, WorkerExtensionSource } from "./config.ts";
 import {
   type Executor,
   type InspectResult,
@@ -26,6 +12,7 @@ import {
   type ViewHandle,
   WORKER_MARKER,
 } from "./execute/index.ts";
+import { prepareWorkerLaunch } from "./launch.ts";
 import { createSerializer } from "./util.ts";
 
 export type WorkerSessionState = "idle" | "running" | "interactive";
@@ -351,7 +338,7 @@ function deriveSnapshot(
 }
 
 // ============================================================================
-// Worker Argv Builder & Coordinator Helpers
+// Coordinator Helpers
 // ============================================================================
 
 function validatePrompt(prompt: string): string {
@@ -360,80 +347,6 @@ function validatePrompt(prompt: string): string {
     throw new Error("Subagent command exceeds the 64 KiB protocol limit.");
   }
   return prompt;
-}
-
-async function prepareWorkerLaunch(
-  entity: SubagentEntity,
-  supportsView: boolean,
-  managerOptions: ManagerOptions,
-): Promise<{ argv: string[]; promptDirectory?: string }> {
-  const extensions = await resolveWorkerExtensions(
-    entity.options.agent?.extensions ??
-      managerOptions.extensionAllowlist ??
-      SUBAGENT_DEFAULT_EXTENSIONS,
-  );
-  if (!entity.sessionPath) {
-    if (entity.options.parentSession) {
-      entity.sessionPath = createClonedSession(
-        entity.options.parentSession,
-        entity.options.cwd,
-        `subagent-${entity.sessionKey}`,
-      );
-    } else {
-      entity.sessionPath = SessionManager.create(
-        entity.options.cwd,
-        undefined,
-        { id: `subagent-${entity.sessionKey}` },
-      ).getSessionFile();
-    }
-  }
-  const argv = [
-    managerOptions.executable ?? "pi",
-    ...(supportsView ? [] : ["--mode", "rpc"]),
-    "--no-extensions",
-    ...extensions.flatMap((ext) => ["-e", ext]),
-    ...(entity.sessionPath
-      ? ["--session", entity.sessionPath]
-      : ["--session-id", `subagent-${entity.sessionKey}`]),
-  ];
-  if (entity.options.sessionName)
-    argv.push("--name", entity.options.sessionName);
-  const model = entity.options.agent?.model ?? entity.options.model;
-  const thinking = entity.options.agent?.thinking ?? entity.options.thinking;
-  if (model) argv.push("--model", model);
-  if (thinking) argv.push("--thinking", thinking);
-  const tools = entity.options.agent?.tools;
-  if (tools !== undefined) {
-    if (tools.length) argv.push("--tools", tools.join(","));
-    else argv.push("--no-tools");
-  }
-  if (entity.options.agent?.disallowedTools?.length) {
-    argv.push(
-      "--exclude-tools",
-      entity.options.agent.disallowedTools.join(","),
-    );
-  }
-  let promptDirectory: string | undefined;
-  if (entity.options.agent) {
-    promptDirectory = mkdtempSync(join(tmpdir(), "pi-kits-prompt-"));
-    const promptPath = join(promptDirectory, "system.md");
-    writeFileSync(promptPath, entity.options.agent.systemPrompt, {
-      mode: 0o600,
-    });
-    if (entity.options.agent.promptMode === "append") {
-      argv.push("--append-system-prompt", promptPath);
-    } else {
-      const emptyPath = join(promptDirectory, "append.md");
-      writeFileSync(emptyPath, "", { mode: 0o600 });
-      argv.push(
-        "--system-prompt",
-        promptPath,
-        "--append-system-prompt",
-        emptyPath,
-      );
-    }
-  }
-  return { argv, promptDirectory };
 }
 
 function validText(value: unknown): value is string {
@@ -691,11 +604,16 @@ export function createSubagentManager(
         if (e.worker) await destroyWorker(e);
         const worker: WorkerComponent = {};
         e.worker = worker;
-        const { argv, promptDirectory } = await prepareWorkerLaunch(
-          e,
-          executor.supportsView,
-          options,
-        );
+        const { argv, sessionPath, promptDirectory } =
+          await prepareWorkerLaunch({
+            ...e.options,
+            sessionKey: e.sessionKey,
+            sessionPath: e.sessionPath,
+            supportsView: executor.supportsView,
+            executable: options.executable,
+            extensionAllowlist: options.extensionAllowlist,
+          });
+        e.sessionPath = sessionPath;
         worker.promptDirectory = promptDirectory;
         if (e.turn !== turn || disposed || turn.canceling) {
           await destroyWorker(e, () => settleTurn(e, "stopped"));

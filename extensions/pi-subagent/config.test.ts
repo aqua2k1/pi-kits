@@ -318,6 +318,17 @@ test("invalid frontmatter values and empty replace body fail closed", () => {
   );
 });
 
+test("built-in agents directory loads explore, web, and worker", (t) => {
+  const f = fixture(t);
+  const builtins = loadAgentDefinitions(f.cwd, f.agentDir);
+  assert.deepEqual([...builtins.keys()].sort(), ["explore", "web", "worker"]);
+  for (const agent of builtins.values()) {
+    assert.equal(agent.source, "builtin");
+    assert.equal(agent.enabled, true);
+    assert.ok(agent.systemPrompt.length > 0);
+  }
+});
+
 test("resolveWorkerExtensions resolves package extensionResources", async () => {
   assert.deepEqual(await resolveWorkerExtensions([]), []);
   assert.deepEqual(

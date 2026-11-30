@@ -74,16 +74,7 @@ const AgentFrontmatterSchema = Type.Object({
 type FrontmatterFields = Static<typeof AgentFrontmatterSchema>;
 type FrontmatterKey = keyof FrontmatterFields;
 
-export type AgentSource = "builtin" | "global" | "project";
-
-export interface LayerRef {
-  readonly path: string;
-  readonly source: AgentSource;
-}
-
-export interface RawLayer extends LayerRef {
-  readonly text: string;
-}
+export type AgentScope = "builtin" | "global" | "project";
 
 interface AgentFields {
   description: string;
@@ -103,7 +94,7 @@ interface AgentFields {
 type FrontmatterFieldKey = Exclude<keyof AgentFields, "systemPrompt">;
 
 /** Three-state patch value: undefined inherits, null clears, T overrides. */
-export type PatchValue<T> = T | null | undefined;
+type PatchValue<T> = T | null | undefined;
 
 export type AgentPatch = {
   readonly [K in keyof AgentFields]?: PatchValue<AgentFields[K]>;
@@ -111,29 +102,20 @@ export type AgentPatch = {
 
 export interface AgentLayer {
   readonly name: string;
-  readonly source: AgentSource;
+  readonly source: AgentScope;
   readonly sourcePath: string;
   readonly patch: AgentPatch;
 }
 
-export interface AgentDefinition {
+export type AgentDefinition = Partial<AgentFields> & {
   name: string;
   description: string;
-  displayName?: string;
-  model?: string;
-  thinking?: string;
   systemPrompt: string;
   enabled: boolean;
-  runInBackground?: boolean;
-  promptMode?: "replace" | "append";
-  inheritContext?: boolean;
-  tools?: string[];
-  disallowedTools?: string[];
-  extensions?: WorkerExtensionSource[];
-  source: AgentSource;
+  source: AgentScope;
   sourcePath: string;
   sourcePaths: string[];
-}
+};
 
 function parseToolNames(
   value: string | string[],
@@ -237,7 +219,7 @@ export function composePatch(base: AgentPatch, next: AgentPatch): AgentPatch {
 export function parseAgentLayer(
   text: string,
   sourcePath: string,
-  source: AgentSource,
+  source: AgentScope,
 ): AgentLayer {
   function fail(reason: string): never {
     throw new Error(`Invalid agent ${sourcePath}: ${reason}`);
@@ -306,7 +288,7 @@ export function finalizeAgent(
   merged: AgentPatch,
   meta: {
     readonly name: string;
-    readonly source: AgentSource;
+    readonly source: AgentScope;
     readonly sourcePath: string;
     readonly sourcePaths: readonly string[];
   },
@@ -360,15 +342,18 @@ export function mergeAgentLayers(
 export function parseAgentDefinition(
   text: string,
   sourcePath: string,
-  source: AgentSource,
+  source: AgentScope,
 ): AgentDefinition {
   return mergeAgentLayers([parseAgentLayer(text, sourcePath, source)]);
 }
 
 function discoverLayerRefs(
-  sources: readonly { readonly dir: string; readonly source: AgentSource }[],
-): Map<string, LayerRef[]> {
-  const grouped = new Map<string, LayerRef[]>();
+  sources: readonly { readonly dir: string; readonly source: AgentScope }[],
+): Map<string, Array<{ readonly path: string; readonly source: AgentScope }>> {
+  const grouped = new Map<
+    string,
+    Array<{ readonly path: string; readonly source: AgentScope }>
+  >();
   for (const { dir, source } of sources) {
     let entries: Dirent[];
     try {
@@ -398,16 +383,16 @@ function discoverLayerRefs(
   return grouped;
 }
 
-function readLayerFile(ref: LayerRef): RawLayer {
+function readAgentFile(path: string): string {
   try {
-    const info = statSync(ref.path);
+    const info = statSync(path);
     if (!info.isFile()) {
-      throw new Error(`Agent path is not a regular file: ${ref.path}`);
+      throw new Error(`Agent path is not a regular file: ${path}`);
     }
     if (info.size > MAX_FILE_BYTES) {
-      throw new Error(`Agent file exceeds 64 KiB: ${ref.path}`);
+      throw new Error(`Agent file exceeds 64 KiB: ${path}`);
     }
-    return { ...ref, text: readFileSync(ref.path, "utf8") };
+    return readFileSync(path, "utf8");
   } catch (cause) {
     if (
       cause instanceof Error &&
@@ -417,7 +402,7 @@ function readLayerFile(ref: LayerRef): RawLayer {
       throw cause;
     }
     const detail = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(`Cannot read agent file ${ref.path}: ${detail}`, { cause });
+    throw new Error(`Cannot read agent file ${path}: ${detail}`, { cause });
   }
 }
 
@@ -436,9 +421,9 @@ export function loadAgentDefinitions(
     [...refsByKey.entries()].map(([key, refs]) => [
       key,
       mergeAgentLayers(
-        refs
-          .map(readLayerFile)
-          .map(({ text, path, source }) => parseAgentLayer(text, path, source)),
+        refs.map(({ path, source }) =>
+          parseAgentLayer(readAgentFile(path), path, source),
+        ),
       ),
     ]),
   );
