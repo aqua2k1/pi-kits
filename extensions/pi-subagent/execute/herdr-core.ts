@@ -16,6 +16,11 @@ import {
 
 type JsonObject = Record<string, unknown>;
 
+interface HerdrViewHandle extends ViewHandle {
+  readonly terminalId: string;
+  readonly space: string;
+}
+
 function object(value: unknown): JsonObject {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new ExecutorError("invalid_response");
@@ -150,14 +155,9 @@ export function parseHerdrTerminalStatus(
     kind === "permission" || kind === "question" || kind === "auth"
       ? kind
       : undefined;
-  const turn =
-    typeof info.turn === "number" && Number.isSafeInteger(info.turn)
-      ? info.turn
-      : undefined;
   return {
     alive: true,
     ...(state ? { state } : {}),
-    ...(turn !== undefined ? { turn } : {}),
     ...(message ? { message } : {}),
     ...(blockedKind ? { blockedKind } : {}),
   };
@@ -166,12 +166,12 @@ export function parseHerdrTerminalStatus(
 /** Pure function: checks whether a `terminal.get` payload still owns the given tab view. */
 export function isHerdrViewAlive(
   info: JsonObject | undefined,
-  view: ViewHandle,
+  view: HerdrViewHandle,
 ): boolean {
-  if (!info || info.state !== "live" || !view.space || !view.tab) return false;
+  if (!info || info.state !== "live" || !view.space || !view.id) return false;
   const labels = object(info.labels);
   return (
-    labels["herdr.space"] === view.space && labels["herdr.tab"] === view.tab
+    labels["herdr.space"] === view.space && labels["herdr.tab"] === view.id
   );
 }
 
@@ -252,7 +252,7 @@ export function createHerdrCoreExecutor(
     }
   };
 
-  return defineExecutor<TerminalHandle, ViewHandle>({
+  return defineExecutor<TerminalHandle, HerdrViewHandle>({
     id: "herdr-core",
     supportsView: true,
     check_env: () => checkHerdrCoreEnv(env),
@@ -305,7 +305,6 @@ export function createHerdrCoreExecutor(
       return {
         alive: true,
         ...(state ? { state } : {}),
-        ...(typeof res.turn === "number" ? { turn: res.turn } : {}),
       };
     },
     interrupt: async (terminal) => {
@@ -324,7 +323,7 @@ export function createHerdrCoreExecutor(
         });
       }
     },
-    open_view: async ({ terminal }) => {
+    open_view: async (terminal) => {
       if ((await getTerminalInfo(terminal.id))?.state !== "live") {
         throw new ExecutorError("terminal_not_live");
       }
@@ -354,21 +353,19 @@ export function createHerdrCoreExecutor(
       notify(
         "Tab requested in the parent terminal's space; switch to it in your client.",
       );
-      return { id: tab, terminalId: terminal.id, space, tab };
+      return { id: tab, terminalId: terminal.id, space };
     },
     inspect_view: async (view) => ({
-      alive: view.terminalId
-        ? isHerdrViewAlive(await getTerminalInfo(view.terminalId), view)
-        : false,
+      alive: isHerdrViewAlive(await getTerminalInfo(view.terminalId), view),
     }),
     focus_view: async (view) => {
-      if (!view.terminalId || !view.space || !view.tab) {
+      if (!view.terminalId || !view.space || !view.id) {
         throw new ExecutorError("unowned_view");
       }
       notify("Focus is local to each client; switch to the task tab manually.");
     },
     close_view: async (view) => {
-      if (!view.terminalId || !view.space || !view.tab) return;
+      if (!view.terminalId || !view.space || !view.id) return;
       const info = await getTerminalInfo(view.terminalId);
       if (isHerdrViewAlive(info, view)) {
         await callHcRpc(

@@ -66,16 +66,19 @@ export function parseRpcSettlementLine(
       ev.command === "prompt" &&
       ev.success === false
     ) {
-      return {
-        alive,
-        state: "error",
-        ...(typeof ev.error === "string" ? { message: ev.error } : {}),
-      };
+      return alive
+        ? {
+            alive: true,
+            state: "error",
+            ...(typeof ev.error === "string" ? { message: ev.error } : {}),
+          }
+        : { alive: false };
     }
     if (ev.type === "agent_settled") {
+      if (!alive) return { alive: false };
       const aborted = ev.aborted === true || ev.outcome === "aborted";
       return {
-        alive,
+        alive: true,
         state: aborted ? "idle" : ev.outcome === "error" ? "error" : "done",
       };
     }
@@ -128,9 +131,8 @@ export function createSubprocessExecutor(
         child,
       };
     },
-    inspect: async (terminal) => ({
-      alive: isChildAlive(requireChild(terminal)),
-    }),
+    inspect: async (terminal) =>
+      isChildAlive(requireChild(terminal)) ? { alive: true } : { alive: false },
     send: async (terminal, text, sendOpts) => {
       const child = requireChild(terminal);
       if (!isChildAlive(child)) throw new ExecutorError("terminal_not_live");
@@ -169,7 +171,12 @@ export function createSubprocessExecutor(
         child.once("error", onExit);
         if (waitOpts?.timeoutMs !== undefined) {
           timer = setTimeout(
-            () => finish({ alive: isChildAlive(child), state: "working" }),
+            () =>
+              finish(
+                isChildAlive(child)
+                  ? { alive: true, state: "working" }
+                  : { alive: false },
+              ),
             waitOpts.timeoutMs,
           );
         }

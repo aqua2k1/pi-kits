@@ -15,21 +15,19 @@ import type { Executor } from "./execute/index.ts";
 import { resolveExecutor } from "./execute/resolve.ts";
 import subagentExtension, { registerSubagents } from "./index.ts";
 import {
-  type AgentSnapshot,
+  type AgentStatus,
   createSubagentManager,
-  type ManagerOptions,
-  type SendOptions,
-  type SpawnOptions,
-  type SubagentManager,
+  type Manager,
 } from "./manager.ts";
+
+type ManagerOpts = Parameters<typeof createSubagentManager>[1];
+type SpawnArgs = Parameters<Manager["spawn"]>[0];
+type SendArgs = Parameters<Manager["send"]>[1];
 
 function withManagerOverrides(
   overrides:
-    | Partial<SubagentManager>
-    | ((
-        base: SubagentManager,
-        options?: ManagerOptions,
-      ) => Partial<SubagentManager>),
+    | Partial<Manager>
+    | ((base: Manager, options?: ManagerOpts) => Partial<Manager>),
 ): typeof createSubagentManager {
   return (executor, options) => {
     const base = createSubagentManager(executor, options);
@@ -169,8 +167,8 @@ test("both tools share the pi-subagent namespace and dynamically surface configu
 test("subagent tool routes omit-id to spawn and with-id to send; subagent_ctl routes wait/status/stop", async (t) => {
   const cwd = useAgentDir(t);
   const capture = registrations();
-  const spawned: SpawnOptions[] = [];
-  const sent: Array<{ id: string; options: SendOptions }> = [];
+  const spawned: SpawnArgs[] = [];
+  const sent: Array<{ id: string; options: SendArgs }> = [];
   const stopped: string[] = [];
   const waited: Array<{ id: string; wait?: boolean }> = [];
 
@@ -181,7 +179,7 @@ test("subagent tool routes omit-id to spawn and with-id to send; subagent_ctl ro
     undefined,
     undefined,
     withManagerOverrides({
-      spawn(options: SpawnOptions) {
+      spawn(options: SpawnArgs) {
         spawned.push(options);
         return {
           id: "sub-1",
@@ -191,7 +189,7 @@ test("subagent tool routes omit-id to spawn and with-id to send; subagent_ctl ro
           hint: "Running hint",
         };
       },
-      async send(id: string, options: SendOptions) {
+      async send(id: string, options: SendArgs) {
         sent.push({ id, options });
         return {
           id,
@@ -256,7 +254,7 @@ test("subagent tool routes omit-id to spawn and with-id to send; subagent_ctl ro
   assert.equal(spawned[0].agent?.name, "explore");
   assert.equal(spawned[0].hostAppendSystemPrompt, "Host append guidance.");
   assert.equal(spawned[0].cwd, cwd);
-  assert.equal((spawnRes.details as AgentSnapshot).id, "sub-1");
+  assert.equal((spawnRes.details as AgentStatus).id, "sub-1");
 
   // 2. Send (with id)
   const sendRes = await subagent.execute(
@@ -269,7 +267,7 @@ test("subagent tool routes omit-id to spawn and with-id to send; subagent_ctl ro
   assert.equal(sent.length, 1);
   assert.equal(sent[0].id, "sub-1");
   assert.equal(sent[0].options.prompt, "Fix them");
-  assert.equal((sendRes.details as AgentSnapshot).round, 2);
+  assert.equal((sendRes.details as AgentStatus).round, 2);
 
   // 3. Control: status, wait, stop
   await ctl.execute(
@@ -324,7 +322,7 @@ test("foreground subagent and subagent_ctl wait stream deduplicated progress via
   capture.pi.getThinkingLevel = () => "medium";
 
   const listeners = new Set<() => void>();
-  let currentSnapshot: AgentSnapshot = {
+  let currentSnapshot: AgentStatus = {
     id: "sub-1",
     description: "Inspect repo",
     subagentType: "explorer",
@@ -332,7 +330,7 @@ test("foreground subagent and subagent_ctl wait stream deduplicated progress via
     round: 1,
     result: "stale-result-should-be-omitted-in-progress",
   };
-  let resolveWait!: (snap: AgentSnapshot) => void;
+  let resolveWait!: (snap: AgentStatus) => void;
 
   registerSubagents(
     capture.pi,
@@ -395,7 +393,7 @@ test("foreground subagent and subagent_ctl wait stream deduplicated progress via
     updates[0].content[0]?.text ?? "",
     /\[sub-1\] explorer · Inspect repo · queued/,
   );
-  assert.equal((updates[0].details as AgentSnapshot).result, undefined);
+  assert.equal((updates[0].details as AgentStatus).result, undefined);
 
   // Duplicate notification with identical state should not emit again
   for (const listener of listeners) listener();
@@ -416,7 +414,7 @@ test("foreground subagent and subagent_ctl wait stream deduplicated progress via
   );
 
   // Final resolution returns readable text content + structuredContent + details
-  const finalSnap: AgentSnapshot = {
+  const finalSnap: AgentStatus = {
     ...currentSnapshot,
     status: "completed",
     sessionActivity: undefined,
@@ -438,5 +436,5 @@ test("foreground subagent and subagent_ctl wait stream deduplicated progress via
     (res.structuredContent as { result?: string }).result,
     "All checks passed.",
   );
-  assert.equal((res.details as AgentSnapshot).id, "sub-1");
+  assert.equal((res.details as AgentStatus).id, "sub-1");
 });

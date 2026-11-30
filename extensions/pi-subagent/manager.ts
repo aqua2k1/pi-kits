@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { captureParentSession, type ParentSessionSnapshot } from "./clone.ts";
-import type { AgentDefinition } from "./config.ts";
+import type { AgentCfg } from "./config.ts";
 import {
   type Executor,
   type InspectResult,
@@ -15,23 +15,7 @@ import {
 import { prepareWorkerLaunch } from "./launch.ts";
 import { createSerializer } from "./util.ts";
 
-export type WorkerSessionState = "idle" | "running" | "interactive";
-
-export function isBackendSessionState(v: unknown): v is WorkerSessionState {
-  return v === "idle" || v === "running" || v === "interactive";
-}
-
-export interface SessionUpdate {
-  type: "session_update";
-  interactionId: string;
-  sequence: number;
-  response: string;
-  outcome: "completed" | "aborted" | "error";
-  truncated?: boolean;
-  error?: string;
-}
-
-export type AgentStatus =
+type AgentRunState =
   | "queued"
   | "starting"
   | "running"
@@ -41,60 +25,21 @@ export type AgentStatus =
   | "stopped"
   | "error";
 
-export type SessionState = WorkerSessionState | "disconnected" | "closed";
+type AgentSessionState =
+  | "idle"
+  | "running"
+  | "interactive"
+  | "disconnected"
+  | "closed";
 
-export function isTerminalStatus(status: AgentStatus): boolean {
-  return status === "completed" || status === "stopped" || status === "error";
-}
-
-export function isWorkingStatus(status: AgentStatus): boolean {
-  return status === "starting" || status === "running" || status === "stopping";
-}
-
-export function isDisplayActive(agent: {
-  status: AgentStatus;
-  sessionState?: SessionState;
-}): boolean {
-  return isWorkingStatus(agent.status) || agent.sessionState === "interactive";
-}
-
-export function hasDisplayError(agent: {
-  status: AgentStatus;
-  sessionState?: SessionState;
-}): boolean {
-  return (
-    agent.status === "error" ||
-    agent.status === "disconnected" ||
-    agent.sessionState === "disconnected"
-  );
-}
-
-export function nativeViewHint(agent: {
-  status: AgentStatus;
-  sessionState?: SessionState;
-  supportsView?: boolean;
-  terminalId?: string;
-}): boolean {
-  if (agent.supportsView === false || agent.sessionState === "closed") {
-    return false;
-  }
-  return Boolean(
-    agent.terminalId &&
-      agent.status !== "queued" &&
-      agent.status !== "starting" &&
-      agent.status !== "disconnected",
-  );
-}
-
-export interface AgentSnapshot {
+export interface AgentStatus {
   id: string;
   description: string;
   cwd?: string;
-  status: AgentStatus;
+  status: AgentRunState;
   round?: number;
-  inheritedContext?: boolean;
   supportsView?: boolean;
-  sessionState?: SessionState;
+  sessionState?: AgentSessionState;
   sessionActivity?: string;
   subagentType?: string;
   displayName?: string;
@@ -110,9 +55,57 @@ export interface AgentSnapshot {
   startedAt?: number;
   completedAt?: number;
   hint?: string;
+  interaction?: {
+    outcome: "completed" | "stopped" | "error";
+    hasReply: boolean;
+    error?: string;
+  };
 }
 
-export function buildNextHint(snapshot: AgentSnapshot): string {
+export function isTerminalStatus(status: AgentRunState): boolean {
+  return status === "completed" || status === "stopped" || status === "error";
+}
+
+export function isWorkingStatus(status: AgentRunState): boolean {
+  return status === "starting" || status === "running" || status === "stopping";
+}
+
+export function isDisplayActive(agent: {
+  status: AgentRunState;
+  sessionState?: AgentSessionState;
+}): boolean {
+  return isWorkingStatus(agent.status) || agent.sessionState === "interactive";
+}
+
+export function hasDisplayError(agent: {
+  status: AgentRunState;
+  sessionState?: AgentSessionState;
+}): boolean {
+  return (
+    agent.status === "error" ||
+    agent.status === "disconnected" ||
+    agent.sessionState === "disconnected"
+  );
+}
+
+export function nativeViewHint(agent: {
+  status: AgentRunState;
+  sessionState?: AgentSessionState;
+  supportsView?: boolean;
+  terminalId?: string;
+}): boolean {
+  if (agent.supportsView === false || agent.sessionState === "closed") {
+    return false;
+  }
+  return Boolean(
+    agent.terminalId &&
+      agent.status !== "queued" &&
+      agent.status !== "starting" &&
+      agent.status !== "disconnected",
+  );
+}
+
+export function buildNextHint(snapshot: AgentStatus): string {
   const id = snapshot.id;
   const suffix =
     snapshot.truncated && snapshot.sessionPath
@@ -143,47 +136,35 @@ export function buildNextHint(snapshot: AgentSnapshot): string {
   return `Round ended (${snapshot.status}). You can continue or recover in this same session via subagent({ id: "${id}", prompt: "..." }).${suffix}`;
 }
 
-export interface SpawnOptions {
-  prompt: string;
-  description?: string;
-  cwd: string;
-  sessionName?: string;
-  model?: string;
-  thinking?: string;
-  agent?: AgentDefinition;
-  extensions?: readonly string[];
-  hostAppendSystemPrompt?: string;
-  context?: unknown;
-  parentSession?: ParentSessionSnapshot;
-}
+type HostSessionContext = Pick<
+  ExtensionContext["sessionManager"],
+  "getBranch" | "getHeader" | "getSessionFile" | "getSessionDir"
+>;
 
-export interface SendOptions {
-  prompt: string;
-  description?: string;
-}
-
-export interface ManagerOptions {
-  maxConcurrent?: number;
-  startupTimeoutMs?: number;
-  cancelTimeoutMs?: number;
-  executable?: string;
-  onComplete?: (snapshot: AgentSnapshot) => void;
-  onSessionUpdate?: (snapshot: AgentSnapshot, update: SessionUpdate) => void;
-}
-
-export interface SubagentManager {
+export interface Manager {
   subscribe(listener: () => void): () => void;
-  list(): AgentSnapshot[];
-  get(id: string): AgentSnapshot;
-  spawn(options: SpawnOptions): AgentSnapshot;
+  list(): AgentStatus[];
+  get(id: string): AgentStatus;
+  spawn(options: {
+    prompt: string;
+    description?: string;
+    cwd: string;
+    agent: AgentCfg;
+    hostAppendSystemPrompt?: string;
+    context?: HostSessionContext;
+    parentSession?: ParentSessionSnapshot;
+  }): AgentStatus;
   backgroundPreference(id: string): boolean | undefined;
-  send(id: string, options: SendOptions): Promise<AgentSnapshot>;
+  send(
+    id: string,
+    options: { prompt: string; description?: string },
+  ): Promise<AgentStatus>;
   result(
     id: string,
     wait?: boolean,
     signal?: AbortSignal,
-  ): Promise<AgentSnapshot>;
-  stop(id: string): AgentSnapshot;
+  ): Promise<AgentStatus>;
+  stop(id: string): AgentStatus;
   openView(id: string): Promise<ViewHandle>;
   closeView(id: string): Promise<void>;
   remove(id: string): Promise<void>;
@@ -198,7 +179,6 @@ interface ReplyData {
   text: string;
   revision: number;
   truncated: boolean;
-  sequence: number;
 }
 
 type WorkerView = ViewHandle | Promise<ViewHandle>;
@@ -228,8 +208,8 @@ interface TurnComponent {
   canceling: boolean;
   cancelTimer?: ReturnType<typeof setTimeout>;
   waiters: number;
-  readonly completion: Promise<AgentSnapshot>;
-  readonly resolve: (snapshot: AgentSnapshot) => void;
+  readonly completion: Promise<AgentStatus>;
+  readonly resolve: (snapshot: AgentStatus) => void;
 }
 
 /** Component 3: Last Settled Round Outcome (exists after at least one round has finished). */
@@ -244,25 +224,32 @@ interface SettledComponent {
   notified: boolean;
 }
 
+interface WorkerProfile {
+  readonly cwd: string;
+  readonly sessionName: string;
+  readonly agent: AgentCfg;
+  readonly hostAppendSystemPrompt?: string;
+}
+
 interface SubagentEntity {
   readonly id: string;
   readonly sessionKey: string;
+  readonly profile: WorkerProfile;
   description: string;
-  options: SpawnOptions;
+  pendingParentSession?: ParentSessionSnapshot;
   sessionPath?: string;
   model?: string;
   worker?: WorkerComponent;
   turn?: TurnComponent;
   settled?: SettledComponent;
   reply?: ReplyData;
-  lastInteractionSeq: number;
 }
 
 // ============================================================================
 // Pure Derived State Queries
 // ============================================================================
 
-function deriveStatus(e: SubagentEntity): AgentStatus {
+function deriveStatus(e: SubagentEntity): AgentRunState {
   if (e.worker?.cleanupError && e.turn) return "disconnected";
   if (e.turn) {
     if (e.turn.canceling) return "stopping";
@@ -273,7 +260,7 @@ function deriveStatus(e: SubagentEntity): AgentStatus {
   return e.settled?.outcome ?? "queued";
 }
 
-function deriveSessionState(e: SubagentEntity): SessionState | undefined {
+function deriveSessionState(e: SubagentEntity): AgentSessionState | undefined {
   if (e.worker?.cleanupError) return "disconnected";
   if (e.worker) {
     if (e.worker.interactiveActivity !== undefined) return "interactive";
@@ -284,19 +271,15 @@ function deriveSessionState(e: SubagentEntity): SessionState | undefined {
   return e.settled ? "closed" : undefined;
 }
 
-function deriveSnapshot(
-  e: SubagentEntity,
-  supportsView: boolean,
-): AgentSnapshot {
+function deriveSnapshot(e: SubagentEntity, supportsView: boolean): AgentStatus {
   const status = deriveStatus(e);
   const sessionState = deriveSessionState(e);
-  const snap: AgentSnapshot = {
+  const snap: AgentStatus = {
     id: e.id,
     description: e.description,
-    cwd: e.options.cwd,
+    cwd: e.profile.cwd,
     status,
     round: e.turn?.round ?? e.settled?.round ?? 1,
-    inheritedContext: Boolean(e.options.parentSession),
     supportsView,
     ...(sessionState !== undefined ? { sessionState } : {}),
     ...(e.worker?.cleanupError
@@ -306,12 +289,10 @@ function deriveSnapshot(
       : e.worker?.interactiveActivity
         ? { sessionActivity: e.worker.interactiveActivity }
         : {}),
-    model: e.options.agent?.model ?? e.model ?? e.options.model,
-    ...(e.options.agent
-      ? {
-          subagentType: e.options.agent.name,
-          displayName: e.options.agent.displayName,
-        }
+    model: e.model ?? e.profile.agent.model,
+    subagentType: e.profile.agent.name,
+    ...(e.profile.agent.displayName
+      ? { displayName: e.profile.agent.displayName }
       : {}),
     ...(e.reply
       ? {
@@ -365,8 +346,8 @@ function createTurnComponent(
   now = Date.now(),
 ): TurnComponent {
   validatePrompt(prompt);
-  let resolve: (snap: AgentSnapshot) => void = () => undefined;
-  const completion = new Promise<AgentSnapshot>((done) => {
+  let resolve: (snap: AgentStatus) => void = () => undefined;
+  const completion = new Promise<AgentStatus>((done) => {
     resolve = done;
   });
   return {
@@ -382,10 +363,10 @@ function createTurnComponent(
 }
 
 function prepareParentSnapshot(
-  options: SpawnOptions,
+  options: Parameters<Manager["spawn"]>[0],
 ): ParentSessionSnapshot | undefined {
   if (options.parentSession) return options.parentSession;
-  if (!options.agent?.inheritContext) return undefined;
+  if (!options.agent.inheritContext) return undefined;
   const ctx = options.context;
   if (
     !ctx ||
@@ -403,8 +384,14 @@ function prepareParentSnapshot(
 
 export function createSubagentManager(
   executor: Executor,
-  options: ManagerOptions = {},
-): SubagentManager {
+  options: {
+    maxConcurrent?: number;
+    cancelTimeoutMs?: number;
+    executable?: string;
+    onComplete?: (agent: AgentStatus) => void;
+    onSessionUpdate?: (agent: AgentStatus) => void;
+  } = {},
+): Manager {
   const entities = new Map<string, SubagentEntity>();
   const listeners = new Set<() => void>();
   const serializeView = createSerializer();
@@ -428,7 +415,7 @@ export function createSubagentManager(
     return found;
   };
 
-  const snap = (e: SubagentEntity): AgentSnapshot =>
+  const snap = (e: SubagentEntity): AgentStatus =>
     deriveSnapshot(e, supportsView);
 
   const activeSlotCount = (): number => {
@@ -552,16 +539,12 @@ export function createSubagentManager(
     e: SubagentEntity,
     text: string,
     truncated: boolean,
-    sequence?: number,
   ): void => {
-    const seq = sequence ?? (e.reply?.sequence ?? 0) + 1;
-    if (sequence !== undefined && sequence <= (e.reply?.sequence ?? 0)) return;
     if (!text) return;
     e.reply = {
       text,
       revision: (e.reply?.revision ?? 0) + 1,
       truncated,
-      sequence: seq,
     };
   };
 
@@ -573,6 +556,10 @@ export function createSubagentManager(
 
   const syncInspectState = (e: SubagentEntity, status: InspectResult): void => {
     if (!e.worker) return;
+    if (!status.alive) {
+      e.worker.interactiveActivity = undefined;
+      return;
+    }
     if (status.state === "blocked") {
       e.worker.interactiveActivity =
         status.message ||
@@ -591,7 +578,7 @@ export function createSubagentManager(
     turn: TurnComponent,
   ): Promise<void> => {
     try {
-      let inspected =
+      let inspected: InspectResult =
         e.worker?.terminal && !e.worker.cleanupError
           ? await executor.inspect(e.worker.terminal)
           : { alive: false };
@@ -606,13 +593,15 @@ export function createSubagentManager(
         const worker: WorkerComponent = {};
         e.worker = worker;
         const { argv, sessionPath, promptDirectory } = prepareWorkerLaunch({
-          ...e.options,
+          ...e.profile,
+          parentSession: e.pendingParentSession,
           sessionKey: e.sessionKey,
           sessionPath: e.sessionPath,
           supportsView: executor.supportsView,
           executable: options.executable,
         });
         e.sessionPath = sessionPath;
+        e.pendingParentSession = undefined;
         worker.promptDirectory = promptDirectory;
         if (e.turn !== turn || disposed || turn.canceling) {
           await destroyWorker(e, () => settleTurn(e, "stopped"));
@@ -620,8 +609,8 @@ export function createSubagentManager(
         }
         worker.terminal = await executor.start({
           agentId: e.id,
-          agentType: e.options.agent?.name,
-          cwd: e.options.cwd,
+          agentType: e.profile.agent.name,
+          cwd: e.profile.cwd,
           sessionPath: e.sessionPath,
           argv,
           env: { [WORKER_MARKER]: "1" },
@@ -757,22 +746,20 @@ export function createSubagentManager(
         if (readRes.sessionPath) e.sessionPath = readRes.sessionPath;
         if (validText(readRes.model)) e.model = readRes.model;
         if (readRes.text && readRes.text !== e.reply?.text) {
-          const seq = ++e.lastInteractionSeq;
-          applyReply(e, readRes.text, readRes.truncated === true, seq);
+          applyReply(e, readRes.text, readRes.truncated === true);
           changed();
           try {
-            options.onSessionUpdate?.(snap(e), {
-              type: "session_update",
-              interactionId: randomUUID(),
-              sequence: seq,
-              response: readRes.text,
-              outcome: readRes.error
-                ? "error"
-                : readRes.aborted
-                  ? "aborted"
-                  : "completed",
-              ...(readRes.truncated ? { truncated: true } : {}),
-              ...(readRes.error ? { error: readRes.error } : {}),
+            options.onSessionUpdate?.({
+              ...snap(e),
+              interaction: {
+                outcome: readRes.error
+                  ? "error"
+                  : readRes.aborted
+                    ? "stopped"
+                    : "completed",
+                hasReply: Boolean(readRes.text),
+                ...(readRes.error ? { error: readRes.error } : {}),
+              },
             });
           } catch {}
         }
@@ -800,30 +787,27 @@ export function createSubagentManager(
         spawnOpts.description?.trim() ||
         (firstLine
           ? firstLine.slice(0, 80)
-          : (spawnOpts.agent?.displayName ??
-            spawnOpts.agent?.name ??
-            "Subagent task"));
+          : (spawnOpts.agent.displayName ?? spawnOpts.agent.name));
       const id = `sub-${nextSequence++}`;
       const entity: SubagentEntity = {
         id,
         sessionKey: randomUUID(),
         description,
-        options: {
-          ...spawnOpts,
-          description,
-          parentSession,
-          context: undefined,
-          sessionName: `Sub · ${spawnOpts.agent?.name ?? "-"} · ${description.replace(/\s+/g, " ").trim()}`,
+        profile: {
+          cwd: spawnOpts.cwd,
+          agent: spawnOpts.agent,
+          hostAppendSystemPrompt: spawnOpts.hostAppendSystemPrompt,
+          sessionName: `Sub · ${spawnOpts.agent.name} · ${description.replace(/\s+/g, " ").trim()}`,
         },
+        pendingParentSession: parentSession,
         turn: createTurnComponent(1, prompt),
-        lastInteractionSeq: 0,
       };
       entities.set(id, entity);
       changed();
       reconcile();
       return snap(entity);
     },
-    backgroundPreference: (id) => getEntity(id).options.agent?.runInBackground,
+    backgroundPreference: (id) => getEntity(id).profile.agent.runInBackground,
     async send(id, sendOpts) {
       if (disposed) throw new Error("Subagent manager is closed.");
       const e = getEntity(id);
@@ -846,9 +830,7 @@ export function createSubagentManager(
           };
         }
         if (!e.turn.dispatched && !e.turn.launching) {
-          const combined = validatePrompt(`${e.options.prompt}\n\n${prompt}`);
-          e.turn.prompt = combined;
-          e.options = { ...e.options, prompt: combined };
+          e.turn.prompt = validatePrompt(`${e.turn.prompt}\n\n${prompt}`);
           if (sendOpts.description) e.description = sendOpts.description;
           changed();
           return snap(e);
@@ -869,11 +851,7 @@ export function createSubagentManager(
       }
       const round = (e.settled?.round ?? 1) + 1;
       const turn = createTurnComponent(round, prompt);
-      if (sendOpts.description) {
-        e.description = sendOpts.description;
-        e.options = { ...e.options, description: sendOpts.description };
-      }
-      e.options = { ...e.options, prompt };
+      if (sendOpts.description) e.description = sendOpts.description;
       e.turn = turn;
       changed();
       reconcile();
@@ -886,7 +864,7 @@ export function createSubagentManager(
         turn.waiters += 1;
         try {
           const resolved = await (signal
-            ? new Promise<AgentSnapshot>((resolve, reject) => {
+            ? new Promise<AgentStatus>((resolve, reject) => {
                 signal.throwIfAborted();
                 const onAbort = () =>
                   reject(signal.reason ?? new Error("Wait canceled."));
@@ -1005,7 +983,7 @@ export function createSubagentManager(
           await executor.focus_view?.(view);
           return view;
         }
-        const opened = await executor.open_view({ terminal });
+        const opened = await executor.open_view(terminal);
         worker.view = opened;
         changed();
         return opened;

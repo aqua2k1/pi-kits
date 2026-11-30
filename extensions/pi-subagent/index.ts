@@ -16,17 +16,15 @@ import {
 import {
   formatAgentParameterDescription,
   formatAvailableAgents,
-  resolveAgentDefinition,
-  resolveWorkerExtensions,
+  resolveAgentCfg,
   SUBAGENT_DEFAULT_EXTENSIONS,
-  type WorkerExtensionSource,
 } from "./config.ts";
 import type { Executor } from "./execute/index.ts";
 import { resolveExecutor } from "./execute/resolve.ts";
 import {
-  type AgentSnapshot,
+  type AgentStatus,
   createSubagentManager,
-  type SubagentManager,
+  type Manager,
 } from "./manager.ts";
 import { applySubagentPrompt, loadSubagentGuidance } from "./prompt.ts";
 import { formatProgressLine, formatSnapshotText } from "./ui/presentation.ts";
@@ -57,9 +55,26 @@ const SubagentOutputSchema = Type.Object({
   description: Type.String(),
   subagentType: Type.Optional(Type.String()),
   cwd: Type.Optional(Type.String()),
-  status: Type.String(),
+  status: Type.Union([
+    Type.Literal("queued"),
+    Type.Literal("starting"),
+    Type.Literal("running"),
+    Type.Literal("stopping"),
+    Type.Literal("disconnected"),
+    Type.Literal("completed"),
+    Type.Literal("stopped"),
+    Type.Literal("error"),
+  ]),
   round: Type.Optional(Type.Number()),
-  sessionState: Type.Optional(Type.String()),
+  sessionState: Type.Optional(
+    Type.Union([
+      Type.Literal("idle"),
+      Type.Literal("running"),
+      Type.Literal("interactive"),
+      Type.Literal("disconnected"),
+      Type.Literal("closed"),
+    ]),
+  ),
   sessionActivity: Type.Optional(Type.String()),
   error: Type.Optional(Type.String()),
   truncated: Type.Optional(Type.Boolean()),
@@ -68,15 +83,15 @@ const SubagentOutputSchema = Type.Object({
   result: Type.Optional(Type.String()),
 });
 
-function progressResult(snapshot: AgentSnapshot) {
+function progressResult(snapshot: AgentStatus) {
   const { result: _omit, ...lightDetails } = snapshot;
   return {
     content: [{ type: "text" as const, text: formatProgressLine(snapshot) }],
-    details: lightDetails as AgentSnapshot,
+    details: lightDetails as AgentStatus,
   };
 }
 
-function toolResult(snapshot: AgentSnapshot) {
+function toolResult(snapshot: AgentStatus) {
   const structuredContent = {
     id: snapshot.id,
     description: snapshot.description,
@@ -102,11 +117,11 @@ function toolResult(snapshot: AgentSnapshot) {
 }
 
 async function waitWithProgress(
-  manager: SubagentManager,
+  manager: Manager,
   id: string,
   signal: AbortSignal | undefined,
-  onUpdate: AgentToolUpdateCallback<AgentSnapshot> | undefined,
-): Promise<AgentSnapshot> {
+  onUpdate: AgentToolUpdateCallback<AgentStatus> | undefined,
+): Promise<AgentStatus> {
   if (!onUpdate) return manager.result(id, true, signal);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -166,14 +181,18 @@ export function registerSubagents(
   pi: ExtensionAPI,
   executor: Executor,
   maxConcurrent = 4,
-  extensionAllowlist: readonly WorkerExtensionSource[] = SUBAGENT_DEFAULT_EXTENSIONS,
+  extensionAllowlist: Parameters<typeof resolveAgentCfg>[2] extends infer D
+    ? D extends { readonly extensionAllowlist?: infer E }
+      ? E
+      : never
+    : never = SUBAGENT_DEFAULT_EXTENSIONS,
   createManager: typeof createSubagentManager = createSubagentManager,
 ): void {
   pi.registerMessageRenderer(
     "subagent-notification",
     renderSubagentNotification,
   );
-  let manager: SubagentManager | undefined;
+  let manager: Manager | undefined;
   let status: SubagentStatusWidget | undefined;
   let context: ExtensionContext | undefined;
   let hostAppendSystemPrompt = "";
@@ -184,27 +203,21 @@ export function registerSubagents(
     context = ctx ?? context;
     manager ??= createManager(executor, {
       maxConcurrent,
-      onSessionUpdate(snapshot, update) {
+      onSessionUpdate(snapshot) {
+        const update = snapshot.interaction;
+        if (!update) return;
         pi.sendMessage(
           {
             customType: "subagent-notification",
             content: [
               {
                 type: "text",
-                text: `Subagent user interaction ${update.outcome}. ${update.response ? "Latest reply updated; managed task status/round/statistics are unchanged." : "No new reply; the previous result is retained."}${update.error ? ` Error: ${update.error}` : ""}`,
+                text: `Subagent user interaction ${update.outcome}. ${update.hasReply ? "Latest reply updated; managed task status/round are unchanged." : "No new reply; the previous result is retained."}${update.error ? ` Error: ${update.error}` : ""}`,
               },
               ...toolResult(snapshot).content,
             ],
             display: true,
-            details: {
-              ...snapshot,
-              sessionUpdate: {
-                interactionId: update.interactionId,
-                outcome: update.outcome,
-                hasReply: Boolean(update.response),
-                error: update.error,
-              },
-            },
+            details: snapshot,
           },
           { triggerTurn: false },
         );
@@ -353,23 +366,20 @@ export function registerSubagents(
             `Missing required parameter 'agent' when starting a new subagent session.${formatAvailableAgents(ctx.cwd)}`,
           );
         }
-        const agent = resolveAgentDefinition(ctx.cwd, params.agent);
-        const extensions = await resolveWorkerExtensions(
-          agent.extensions ?? extensionAllowlist,
-          ctx.cwd,
-        );
+        const agent = await resolveAgentCfg(ctx.cwd, params.agent, {
+          model: ctx.model
+            ? `${ctx.model.provider}/${ctx.model.id}`
+            : undefined,
+          thinking: pi.getThinkingLevel(),
+          extensionAllowlist,
+        });
         const snapshot = current.spawn({
           context: ctx.sessionManager,
           agent,
-          extensions,
           hostAppendSystemPrompt: hostAppendSystemPrompt || undefined,
           prompt: params.prompt,
           description: params.description,
           cwd,
-          model:
-            agent.model ??
-            (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined),
-          thinking: agent.thinking ?? pi.getThinkingLevel(),
         });
         if ((agent.runInBackground ?? params.background) !== false) {
           return toolResult(snapshot);

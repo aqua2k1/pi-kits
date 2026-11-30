@@ -3,11 +3,22 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { useAgentDir } from "../../tests/helpers/agent-dir.ts";
-import { parseAgentDefinition } from "./config.ts";
+import { type AgentCfg, parseAgentDefinition } from "./config.ts";
 import { buildWorkerArgv, prepareWorkerLaunch } from "./launch.ts";
 
+function resolvedAgent(
+  text: string,
+  path: string,
+  extensions: string[] = [],
+): AgentCfg {
+  return {
+    ...parseAgentDefinition(text, path, "builtin"),
+    extensions,
+  };
+}
+
 test("buildWorkerArgv declaratively formats modes, tools, and prompt flags", () => {
-  const agent = parseAgentDefinition(
+  const agent = resolvedAgent(
     `---
 model: openai-codex/gpt-6-luna
 thinking: medium
@@ -16,16 +27,13 @@ disallowed_tools: [write]
 ---
 Explore`,
     "/agents/explore.md",
-    "builtin",
+    ["/ext/a.ts"],
   );
   assert.deepEqual(
     buildWorkerArgv({
       supportsView: false,
-      extensions: ["/ext/a.ts"],
       sessionKey: "abc",
       sessionName: "Sub · explore · test",
-      model: "fallback/model",
-      thinking: "low",
       agent,
       systemPath: "/tmp/system.md",
       appendPath: "/tmp/append.md",
@@ -56,16 +64,14 @@ Explore`,
     ],
   );
 
-  const noToolsAgent = parseAgentDefinition(
+  const noToolsAgent = resolvedAgent(
     "---\ntools: none\nprompt_mode: append\n---\n",
     "/agents/empty.md",
-    "builtin",
   );
   assert.deepEqual(
     buildWorkerArgv({
       executable: "custom-pi",
       supportsView: true,
-      extensions: [],
       sessionPath: "/tmp/session.jsonl",
       sessionKey: "abc",
       agent: noToolsAgent,
@@ -85,16 +91,14 @@ test("prepareWorkerLaunch combines hostAppendSystemPrompt in append mode and cle
   const cwd = join(agentDir, "project");
   mkdirSync(cwd, { recursive: true });
 
-  const appendAgent = parseAgentDefinition(
+  const appendAgent = resolvedAgent(
     "---\nprompt_mode: append\n---\nComplete the task.",
     "/agents/worker.md",
-    "builtin",
   );
   const appendLaunch = prepareWorkerLaunch({
     sessionKey: "s1",
     cwd,
     agent: appendAgent,
-    extensions: [],
     hostAppendSystemPrompt: "Use fd and rg for file search.\n",
     supportsView: false,
   });
@@ -111,16 +115,14 @@ test("prepareWorkerLaunch combines hostAppendSystemPrompt in append mode and cle
     "Use fd and rg for file search.\n\nComplete the task.",
   );
 
-  const replaceAgent = parseAgentDefinition(
+  const replaceAgent = resolvedAgent(
     "---\nprompt_mode: replace\n---\nExplore only.",
     "/agents/explore.md",
-    "builtin",
   );
   const replaceLaunch = prepareWorkerLaunch({
     sessionKey: "s2",
     cwd,
     agent: replaceAgent,
-    extensions: [],
     hostAppendSystemPrompt: "Use fd and rg for file search.",
     supportsView: false,
   });

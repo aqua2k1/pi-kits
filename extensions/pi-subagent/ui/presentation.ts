@@ -6,21 +6,19 @@ import {
   widgetContentBounds,
 } from "../../../shared/ui/widget.ts";
 import {
-  type AgentSnapshot,
+  type AgentStatus,
   hasDisplayError,
   isDisplayActive,
+  type Manager,
 } from "../manager.ts";
 
 export { oneLine } from "../../../shared/ui/renderers.ts";
 
-export interface AgentSource {
-  list(): AgentSnapshot[];
-  subscribe(listener: () => void): () => void;
-}
+export type AgentSource = Pick<Manager, "list" | "subscribe">;
 
 const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-export function agentDisplayStatus(agent: AgentSnapshot): string {
+export function agentDisplayStatus(agent: AgentStatus): string {
   return agent.sessionState === "interactive" ||
     agent.sessionState === "disconnected" ||
     agent.sessionState === "closed"
@@ -31,7 +29,7 @@ export function agentDisplayStatus(agent: AgentSnapshot): string {
 const MAX_CONTENT_CHARS = 24_000;
 
 /** Plain-text single-line progress summary (ANSI-free) for onUpdate / RPC / ACP. */
-export function formatProgressLine(agent: AgentSnapshot): string {
+export function formatProgressLine(agent: AgentStatus): string {
   return [
     `[${oneLine(agent.id)}] ${agentName(agent)}`,
     oneLine(agent.description),
@@ -42,7 +40,7 @@ export function formatProgressLine(agent: AgentSnapshot): string {
 }
 
 /** Plain-text result summary (ANSI-free) for tool content and notifications. */
-export function formatSnapshotText(agent: AgentSnapshot): string {
+export function formatSnapshotText(agent: AgentStatus): string {
   const meta = [
     `[${oneLine(agent.id)}] ${agentName(agent)}`,
     oneLine(agent.description),
@@ -77,28 +75,28 @@ export function formatSnapshotText(agent: AgentSnapshot): string {
     : text;
 }
 
-export function agentTitle(agent: AgentSnapshot): string {
+export function agentTitle(agent: AgentStatus): string {
   return oneLine(`${agentName(agent)} · ${agent.description}`);
 }
 
-export function agentName(agent: AgentSnapshot): string {
+export function agentName(agent: AgentStatus): string {
   return oneLine(agent.displayName || agent.subagentType || "Subagent");
 }
 
-export function agentModel(agent: AgentSnapshot): string {
+export function agentModel(agent: AgentStatus): string {
   return oneLine(agent.model || "—");
 }
 
 /** Shared identity/status row for widgets, tool cards and views. */
 export function agentHeader(
-  agent: AgentSnapshot,
+  agent: AgentStatus,
   theme: Theme,
   now = Date.now(),
 ): string {
   return `${statusIcon(agent, theme, now)} ${agentName(agent)} · ${agentModel(agent)} · ${oneLine(agent.description)} · ${oneLine(agent.id) || "—"} · ${oneLine(agentDisplayStatus(agent))}`;
 }
 
-export function duration(agent: AgentSnapshot, now = Date.now()): string {
+export function duration(agent: AgentStatus, now = Date.now()): string {
   const start = agent.startedAt ?? agent.createdAt ?? now;
   const seconds = Math.max(0, (agent.completedAt ?? now) - start) / 1000;
   return seconds < 60
@@ -106,7 +104,7 @@ export function duration(agent: AgentSnapshot, now = Date.now()): string {
     : `${Math.floor(seconds / 60)}m${Math.floor(seconds % 60)}s`;
 }
 
-export function statusIcon(agent: AgentSnapshot, theme: Theme, now: number) {
+export function statusIcon(agent: AgentStatus, theme: Theme, now: number) {
   if (agent.sessionState === "disconnected") return theme.fg("error", "✗");
   if (isDisplayActive(agent)) {
     return theme.fg("accent", frames[Math.floor(now / 200) % frames.length]);
@@ -126,7 +124,7 @@ export interface AgentWidgetHit {
 }
 
 export function renderAgentWidget(
-  agents: AgentSnapshot[],
+  agents: AgentStatus[],
   theme: Theme,
   width: number,
   now = Date.now(),
@@ -135,7 +133,7 @@ export function renderAgentWidget(
 }
 
 export function layoutAgentWidget(
-  agents: AgentSnapshot[],
+  agents: AgentStatus[],
   theme: Theme,
   width: number,
   now = Date.now(),

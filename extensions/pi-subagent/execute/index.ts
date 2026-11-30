@@ -16,9 +16,6 @@ export interface TerminalHandle {
 /** Stateless value handle returned by `open_view`. */
 export interface ViewHandle {
   readonly id: string;
-  readonly terminalId?: string;
-  readonly space?: string;
-  readonly tab?: string;
 }
 
 export class ExecutorError extends Error {
@@ -41,10 +38,6 @@ export interface StartOptions {
   env: Record<string, string>;
 }
 
-export interface OpenViewOptions {
-  terminal: TerminalHandle;
-}
-
 export interface ExecutorFactoryOptions {
   warn?: (message: string) => void;
   env?: NodeJS.ProcessEnv;
@@ -59,13 +52,14 @@ export type AgentExecutionState =
   | "blocked"
   | "error";
 
-export interface InspectResult {
-  alive: boolean;
-  state?: AgentExecutionState;
-  turn?: number;
-  message?: string;
-  blockedKind?: "permission" | "question" | "auth";
-}
+export type InspectResult =
+  | { alive: false }
+  | {
+      alive: true;
+      state?: AgentExecutionState;
+      message?: string;
+      blockedKind?: "permission" | "question" | "auth";
+    };
 
 export interface SendCommandOptions {
   if?: "idle" | "working";
@@ -101,7 +95,7 @@ export interface Executor {
   interrupt(terminal: TerminalHandle): Promise<void>;
   read(terminal: TerminalHandle): Promise<ReadResult>;
   destroy(terminal: TerminalHandle): Promise<void>;
-  open_view?(options: OpenViewOptions): Promise<ViewHandle>;
+  open_view?(terminal: TerminalHandle): Promise<ViewHandle>;
   inspect_view?(view: ViewHandle): Promise<{ alive: boolean }>;
   focus_view?(view: ViewHandle): Promise<void>;
   close_view?(view: ViewHandle): Promise<void>;
@@ -123,7 +117,7 @@ export function buildChildEnv(
 
 /**
  * Pure function: extracts the latest assistant turn response, error,
- * model, and usage statistics directly from a persisted Pi session JSONL file.
+ * and model directly from a persisted Pi session JSONL file.
  */
 export function readSessionSnapshot(sessionPath?: string): ReadResult {
   if (!sessionPath || !existsSync(sessionPath)) {
@@ -224,7 +218,7 @@ export interface ExecutorSpec<
     terminal: TTerminal,
     fallback: () => Promise<ReadResult>,
   ): Promise<ReadResult>;
-  open_view?(options: { terminal: TTerminal }): Promise<TView>;
+  open_view?(terminal: TTerminal): Promise<TView>;
   inspect_view?(view: TView): Promise<{ alive: boolean }>;
   focus_view?(view: TView): Promise<void>;
   close_view?(view: TView): Promise<void>;
@@ -284,7 +278,7 @@ export function defineExecutor<
         env: { ...startOpts.env },
       });
       return sessionPath && !handle.sessionPath
-        ? Object.assign(handle, { sessionPath })
+        ? { ...handle, sessionPath }
         : handle;
     },
     inspect: (terminal) => spec.inspect(terminal as TTerminal),
@@ -309,8 +303,8 @@ export function defineExecutor<
     destroy: (terminal) => spec.destroy(terminal as TTerminal),
     ...(openView
       ? {
-          open_view: (opts: OpenViewOptions) =>
-            openView({ terminal: opts.terminal as TTerminal }),
+          open_view: (terminal: TerminalHandle) =>
+            openView(terminal as TTerminal),
           inspect_view: (view: ViewHandle) =>
             spec.inspect_view
               ? spec.inspect_view(view as TView)

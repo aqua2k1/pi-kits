@@ -10,6 +10,7 @@ import {
   loadAgentDefinitions,
   parseAgentDefinition,
   parseAgentLayer,
+  resolveAgentCfg,
   resolveAgentDefinition,
   resolveWorkerExtensions,
 } from "./config.ts";
@@ -190,7 +191,7 @@ enabled: null
   assert.equal(worker.disallowedTools, undefined);
   assert.equal(worker.extensions, undefined);
   assert.equal(worker.runInBackground, undefined);
-  assert.equal(worker.inheritContext, undefined);
+  assert.equal(worker.inheritContext, false);
   assert.equal(worker.enabled, true);
   assert.equal(worker.promptMode, "append");
   assert.equal(worker.systemPrompt, "Builtin body");
@@ -377,4 +378,23 @@ test("resolveWorkerExtensions resolves package extensionResources and bare insta
     resolveWorkerExtensions(["dup"], f.cwd, f.agentDir),
     /Ambiguous extension resource dup/,
   );
+
+  // resolveAgentCfg merges host fallback model/thinking and concrete extension paths.
+  f.file("project", "custom.md", "Custom body");
+  const resolved = await resolveAgentCfg(
+    f.cwd,
+    "custom",
+    {
+      model: "host/model",
+      thinking: "high",
+      extensionAllowlist: [{ source: root, extensions: ["pi-ask"] }],
+    },
+    f.agentDir,
+    f.builtinDir,
+  );
+  assert.equal(resolved.model, "host/model");
+  assert.equal(resolved.thinking, "high");
+  assert.deepEqual(resolved.extensions, [
+    join(root, "extensions/pi-ask/index.ts"),
+  ]);
 });

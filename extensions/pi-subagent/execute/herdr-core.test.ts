@@ -100,13 +100,12 @@ test("parseHerdrRpcReply, parseHerdrTerminalStatus, and isHerdrViewAlive are pur
     {
       alive: true,
       state: "blocked",
-      turn: 2,
       message: "Allow bash?",
       blockedKind: "permission",
     },
   );
 
-  const view = { id: "tb1", terminalId: "t1", space: "spremote", tab: "tb1" };
+  const view = { id: "tb1", terminalId: "t1", space: "spremote" };
   assert.equal(
     isHerdrViewAlive(
       {

@@ -47,11 +47,14 @@ export function createTestExecutor(supportsView = true) {
     return created;
   };
 
-  const statusOf = (d: TurnDriver): InspectResult => ({
-    alive: d.alive,
-    ...(d.alive ? { state: d.state } : {}),
-    ...(d.message ? { message: d.message } : {}),
-  });
+  const statusOf = (d: TurnDriver): InspectResult =>
+    d.alive
+      ? {
+          alive: true,
+          ...(d.state ? { state: d.state } : {}),
+          ...(d.message ? { message: d.message } : {}),
+        }
+      : { alive: false };
 
   const executor = defineExecutor({
     id: "herdr-core",
@@ -115,7 +118,7 @@ export function createTestExecutor(supportsView = true) {
     },
     ...(supportsView
       ? {
-          open_view: async ({ terminal }) => ({ id: `view-${terminal.id}` }),
+          open_view: async (terminal) => ({ id: `view-${terminal.id}` }),
           inspect_view: async () => ({ alive: true }),
           focus_view: async () => undefined,
           close_view: async () => undefined,
@@ -169,10 +172,20 @@ export async function until(check: () => boolean) {
   assert.fail("Condition did not become true");
 }
 
+const defaultAgent = {
+  ...parseAgentDefinition(
+    "---\nprompt_mode: append\n---\n",
+    "/agents/worker.md",
+    "builtin",
+  ),
+  extensions: [],
+};
+
 const task = {
   prompt: "Inspect authentication",
   description: "Inspect auth",
   cwd: "/tmp/project",
+  agent: defaultAgent,
 };
 
 test("spawn assigns short IDs, dynamic hints, and executes task commands via execute layer", async (t) => {
@@ -184,7 +197,10 @@ test("spawn assigns short IDs, dynamic hints, and executes task commands via exe
   });
   t.after(() => manager.close());
 
-  const first = manager.spawn({ ...task, model: "sonnet", thinking: "high" });
+  const first = manager.spawn({
+    ...task,
+    agent: { ...defaultAgent, model: "sonnet", thinking: "high" },
+  });
   assert.equal(first.id, "sub-1");
   assert.match(first.hint ?? "", /subagent_ctl.*sub-1/);
   await until(() => exec.commands.get(first.id)?.length === 1);
@@ -309,8 +325,7 @@ System instructions`,
 
   const agent = manager.spawn({
     ...task,
-    agent: definition,
-    extensions: ["/ext/a.ts"],
+    agent: { ...definition, extensions: ["/ext/a.ts"] },
     context: parent,
   });
   await until(() => exec.commands.get(agent.id)?.length === 1);
@@ -323,7 +338,8 @@ System instructions`,
   assert.ok(argv.includes("--session"));
   const promptPath = argv[argv.indexOf("--system-prompt") + 1];
   assert.equal(readFileSync(promptPath, "utf8"), "System instructions");
-  assert.equal(agent.inheritedContext, true);
+  const sessionPath = argv[argv.indexOf("--session") + 1];
+  assert.match(readFileSync(sessionPath, "utf8"), /Parent context/);
 
   await manager.close();
   assert.equal(existsSync(promptPath), false);
@@ -539,7 +555,7 @@ test("in-flight openView protects worker from idle auto-close and closeView trig
   const exec = createTestExecutor(true);
   let resolveOpen: ((view: { id: string }) => void) | undefined;
   let openCalls = 0;
-  exec.executor.open_view = ({ terminal }) => {
+  exec.executor.open_view = (terminal) => {
     openCalls += 1;
     return new Promise((resolve) => {
       resolveOpen = () => resolve({ id: `view-${terminal.id}` });
@@ -599,4 +615,43 @@ test("failed openView clears pending view and releases an already-settled idle w
   await assert.rejects(pendingOpen, /Tab creation failed/);
   await until(() => exec.destroyed.length === 1);
   assert.equal(manager.get(agent.id).sessionState, "closed");
+});
+
+test("native user interaction after round 1 updates reply revision and emits onSessionUpdate", async (t) => {
+  useAgentDir(t);
+  const exec = createTestExecutor(true);
+  const updates: Array<{
+    result?: string;
+    resultRevision?: number;
+    outcome?: string;
+  }> = [];
+  const manager = createSubagentManager(exec.executor, {
+    onSessionUpdate: (agent) =>
+      updates.push({
+        result: agent.result,
+        resultRevision: agent.resultRevision,
+        outcome: agent.interaction?.outcome,
+      }),
+  });
+  t.after(() => manager.close());
+
+  const agent = manager.spawn(task);
+  await until(() => exec.commands.get(agent.id)?.length === 1);
+  await manager.openView(agent.id);
+  exec.complete(agent.id, "Round 1 reply");
+  await until(() => manager.get(agent.id).status === "completed");
+  assert.equal(manager.get(agent.id).resultRevision, 1);
+
+  // User interacts directly in native terminal and produces a new reply
+  exec.complete(agent.id, "User interactive reply");
+  const refreshed = await manager.result(agent.id, false);
+  assert.equal(refreshed.result, "User interactive reply");
+  assert.equal(refreshed.resultRevision, 2);
+  assert.deepEqual(updates, [
+    {
+      result: "User interactive reply",
+      resultRevision: 2,
+      outcome: "completed",
+    },
+  ]);
 });

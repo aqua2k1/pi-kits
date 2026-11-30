@@ -51,30 +51,33 @@ const WorkerExtensionSourceSchema = Type.Union([
     { additionalProperties: true },
   ),
 ]);
-export type WorkerExtensionSource = Static<typeof WorkerExtensionSourceSchema>;
+type WorkerExtensionSource = Static<typeof WorkerExtensionSourceSchema>;
 const ExtensionsField = Nullable(
   Type.Array(WorkerExtensionSourceSchema, { uniqueItems: true }),
   "must be a valid extension source list",
 );
 
-const AgentFrontmatterSchema = Type.Object({
-  description: Type.Optional(NonEmptyString),
-  display_name: Type.Optional(NonEmptyString),
-  model: Type.Optional(NonEmptyString),
-  thinking: Type.Optional(NonEmptyString),
-  enabled: Type.Optional(BooleanField),
-  run_in_background: Type.Optional(BooleanField),
-  prompt_mode: Type.Optional(PromptModeField),
-  inherit_context: Type.Optional(BooleanField),
-  tools: Type.Optional(ToolListField),
-  disallowed_tools: Type.Optional(ToolListField),
-  extensions: Type.Optional(ExtensionsField),
-});
+const AgentFrontmatterSchema = Type.Object(
+  {
+    description: Type.Optional(NonEmptyString),
+    display_name: Type.Optional(NonEmptyString),
+    model: Type.Optional(NonEmptyString),
+    thinking: Type.Optional(NonEmptyString),
+    enabled: Type.Optional(BooleanField),
+    run_in_background: Type.Optional(BooleanField),
+    prompt_mode: Type.Optional(PromptModeField),
+    inherit_context: Type.Optional(BooleanField),
+    tools: Type.Optional(ToolListField),
+    disallowed_tools: Type.Optional(ToolListField),
+    extensions: Type.Optional(ExtensionsField),
+  },
+  { additionalProperties: false },
+);
 
 type FrontmatterFields = Static<typeof AgentFrontmatterSchema>;
 type FrontmatterKey = keyof FrontmatterFields;
 
-export type AgentScope = "builtin" | "global" | "project";
+type AgentScope = "builtin" | "global" | "project";
 
 interface AgentFields {
   description: string;
@@ -96,26 +99,47 @@ type FrontmatterFieldKey = Exclude<keyof AgentFields, "systemPrompt">;
 /** Three-state patch value: undefined inherits, null clears, T overrides. */
 type PatchValue<T> = T | null | undefined;
 
-export type AgentPatch = {
+type AgentPatch = {
   readonly [K in keyof AgentFields]?: PatchValue<AgentFields[K]>;
 };
 
-export interface AgentLayer {
+interface AgentLayer {
   readonly name: string;
   readonly source: AgentScope;
   readonly sourcePath: string;
   readonly patch: AgentPatch;
 }
 
-export type AgentDefinition = Partial<AgentFields> & {
+type AgentDefinition = Partial<AgentFields> & {
   name: string;
   description: string;
   systemPrompt: string;
   enabled: boolean;
+  promptMode: "replace" | "append";
+  inheritContext: boolean;
   source: AgentScope;
   sourcePath: string;
   sourcePaths: string[];
 };
+
+export interface AgentCfg {
+  name: string;
+  description: string;
+  displayName?: string;
+  model?: string;
+  thinking?: string;
+  enabled: boolean;
+  runInBackground?: boolean;
+  promptMode: "replace" | "append";
+  inheritContext: boolean;
+  tools?: string[];
+  disallowedTools?: string[];
+  extensions: string[];
+  systemPrompt: string;
+  source: AgentScope;
+  sourcePath: string;
+  sourcePaths: string[];
+}
 
 function parseToolNames(
   value: string | string[],
@@ -256,6 +280,9 @@ export function parseAgentLayer(
       | keyof typeof AgentFrontmatterSchema.properties
       | undefined;
     if (!field) fail("YAML frontmatter must be an object");
+    if (!Object.hasOwn(AgentFrontmatterSchema.properties, field)) {
+      fail(`unknown frontmatter field: ${field}`);
+    }
     if (
       (field === "tools" || field === "disallowed_tools") &&
       Array.isArray(fields[field])
@@ -302,7 +329,8 @@ export function finalizeAgent(
     }),
   ) as Partial<AgentFields>;
   const systemPrompt = resolved.systemPrompt ?? "";
-  if ((resolved.promptMode ?? "replace") === "replace" && !systemPrompt) {
+  const promptMode = resolved.promptMode ?? "replace";
+  if (promptMode === "replace" && !systemPrompt) {
     throw new Error(
       `Invalid agent ${meta.sourcePath}: replace prompt_mode requires a non-empty agent body`,
     );
@@ -313,6 +341,8 @@ export function finalizeAgent(
     description: resolved.description ?? meta.name,
     systemPrompt,
     enabled: resolved.enabled ?? true,
+    promptMode,
+    inheritContext: resolved.inheritContext ?? false,
     source: meta.source,
     sourcePath: meta.sourcePath,
     sourcePaths: [...meta.sourcePaths],
@@ -631,4 +661,34 @@ export async function resolveWorkerExtensions(
     for (const path of selected) paths.add(path);
   }
   return [...paths];
+}
+
+/** Resolve an agent profile together with host fallback model/thinking and concrete extension paths. */
+export async function resolveAgentCfg(
+  cwd: string,
+  name: string,
+  defaults: {
+    readonly model?: string;
+    readonly thinking?: string;
+    readonly extensionAllowlist?: readonly WorkerExtensionSource[];
+  } = {},
+  agentDir = getAgentDir(),
+  builtinDir = BUILTIN_AGENTS_DIR,
+): Promise<AgentCfg> {
+  const agent = resolveAgentDefinition(cwd, name, agentDir, builtinDir);
+  const extensions = await resolveWorkerExtensions(
+    agent.extensions ??
+      defaults.extensionAllowlist ??
+      SUBAGENT_DEFAULT_EXTENSIONS,
+    cwd,
+    agentDir,
+  );
+  const model = agent.model ?? defaults.model;
+  const thinking = agent.thinking ?? defaults.thinking;
+  return {
+    ...agent,
+    ...(model !== undefined ? { model } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+    extensions,
+  };
 }

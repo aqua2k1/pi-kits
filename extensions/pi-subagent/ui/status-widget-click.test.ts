@@ -5,10 +5,10 @@ import type {
   Theme,
 } from "@earendil-works/pi-coding-agent";
 import type { Component, TuiMouseEvent } from "@earendil-works/pi-tui";
-import type { AgentSnapshot } from "../manager.ts";
+import type { AgentStatus } from "../manager.ts";
 import { createSubagentStatusWidget } from "./status-widget.ts";
 
-function agent(id: string): AgentSnapshot {
+function agent(id: string): AgentStatus {
   return {
     id,
     description: `Task ${id}`,
@@ -57,7 +57,7 @@ function harness(onOpen: (id: string) => Promise<void> | void) {
     widget,
     renderer,
     errors,
-    update(next: AgentSnapshot[]) {
+    update(next: AgentStatus[]) {
       agents = next;
       for (const listener of listeners) listener();
     },

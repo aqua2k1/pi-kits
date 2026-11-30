@@ -13,7 +13,7 @@ import {
   type TUI,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import type { AgentSnapshot } from "../manager.ts";
+import type { AgentStatus } from "../manager.ts";
 import {
   renderSubagentNotification,
   renderSubagentResult,
@@ -26,7 +26,7 @@ const theme = {
   bg: (_color: string, text: string) => text,
   bold: (text: string) => text,
 } as Theme;
-const snapshot: AgentSnapshot = Object.freeze({
+const snapshot: AgentStatus = Object.freeze({
   id: "sub-1",
   description: "LIVE_CODEMODE_SUCCESS",
   status: "completed",
@@ -38,7 +38,7 @@ const snapshot: AgentSnapshot = Object.freeze({
   result: 'Script completed\nOutput:\n{"packageName":"pi-kits"}',
 });
 function render(
-  details: AgentSnapshot | undefined,
+  details: AgentStatus | undefined,
   expanded = false,
   isError = false,
   text = "",
@@ -77,9 +77,8 @@ test("native notifications show latest reply revision and independent outcome", 
       error: "Old managed error",
       result: "New native reply",
       resultRevision: 2,
-      sessionUpdate: {
-        interactionId: "native-1",
-        outcome: "completed",
+      interaction: {
+        outcome: "completed" as const,
         hasReply: true,
       },
     },

@@ -8,13 +8,22 @@ import {
   type ResultRenderer,
   record,
 } from "../../../shared/ui/renderers.ts";
-import { type AgentSnapshot, hasDisplayError } from "../manager.ts";
+import { type AgentStatus, hasDisplayError } from "../manager.ts";
 import { agentHeader } from "./presentation.ts";
+
+function isAgentStatus(value: unknown): value is AgentStatus {
+  const data = record(value);
+  return (
+    typeof data.id === "string" &&
+    typeof data.description === "string" &&
+    typeof data.status === "string"
+  );
+}
 
 export const subagentCallRenderer =
   (
     label: string,
-    lookup?: (id: string) => AgentSnapshot | undefined,
+    lookup?: (id: string) => AgentStatus | undefined,
   ): CallRenderer =>
   (args, theme, context) => {
     if (context.expanded) return new Text(`${label}\n${jsonText(args)}`, 0, 0);
@@ -22,20 +31,24 @@ export const subagentCallRenderer =
     const id = typeof data.id === "string" ? data.id : "";
     const existing = id ? lookup?.(id) : undefined;
     const state = record(context.state);
-    const snapshot: AgentSnapshot = existing ??
-      (state.subagentSnapshot as AgentSnapshot | undefined) ?? {
-        id,
-        description:
-          typeof data.description === "string"
-            ? data.description
-            : typeof data.action === "string"
-              ? `${label} (${data.action})`
-              : typeof data.prompt === "string" && data.prompt.trim()
-                ? data.prompt.trim().split(/\r?\n/)[0].slice(0, 80)
-                : label,
-        subagentType: typeof data.agent === "string" ? data.agent : undefined,
-        status: context.executionStarted ? "running" : "queued",
-      };
+    const snapshot: AgentStatus =
+      existing ??
+      (isAgentStatus(state.subagentSnapshot)
+        ? state.subagentSnapshot
+        : {
+            id,
+            description:
+              typeof data.description === "string"
+                ? data.description
+                : typeof data.action === "string"
+                  ? `${label} (${data.action})`
+                  : typeof data.prompt === "string" && data.prompt.trim()
+                    ? data.prompt.trim().split(/\r?\n/)[0].slice(0, 80)
+                    : label,
+            subagentType:
+              typeof data.agent === "string" ? data.agent : undefined,
+            status: context.executionStarted ? "running" : "queued",
+          });
     return {
       // Pi renders the call before the result. Read shared state at render
       // time so the result can own the header without a re-entrant invalidate.
@@ -49,16 +62,10 @@ export const subagentCallRenderer =
 
 function snapshotSummary(
   details: unknown,
-  header: (snapshot: AgentSnapshot) => string,
+  header: (snapshot: AgentStatus) => string,
 ): RenderSummary | undefined {
-  const data = record(details);
-  if (
-    typeof data.description !== "string" ||
-    typeof data.status !== "string" ||
-    typeof data.id !== "string"
-  )
-    return;
-  const snapshot = data as unknown as AgentSnapshot;
+  if (!isAgentStatus(details)) return;
+  const snapshot = details;
   return {
     status: header(snapshot),
     preview:
@@ -102,21 +109,22 @@ export const renderSubagentNotification: ReturnType<typeof compactMessage> = (
   theme,
 ) =>
   compactMessage("", (details) => {
-    const update = record(record(details).sessionUpdate);
+    if (!isAgentStatus(details)) return;
+    const interaction = details.interaction;
     const summary = snapshotSummary(
       details,
       (snapshot) =>
-        `${agentHeader(snapshot, theme)}${update.interactionId ? ` · user interaction ${update.outcome} · reply #${snapshot.resultRevision ?? 0}` : ""}`,
+        `${agentHeader(snapshot, theme)}${interaction ? ` · user interaction ${interaction.outcome} · reply #${snapshot.resultRevision ?? 0}` : ""}`,
     );
-    if (summary && update.interactionId) {
-      summary.isError = update.outcome === "error";
+    if (summary && interaction) {
+      summary.isError = interaction.outcome === "error";
       summary.preview =
-        typeof update.error === "string"
-          ? update.error
-          : update.hasReply === false
+        typeof interaction.error === "string"
+          ? interaction.error
+          : interaction.hasReply === false
             ? "No new reply; previous result retained"
-            : typeof record(details).result === "string"
-              ? String(record(details).result)
+            : typeof details.result === "string"
+              ? details.result
               : "No new reply";
     }
     return summary;

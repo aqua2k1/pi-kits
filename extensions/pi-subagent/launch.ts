@@ -2,19 +2,20 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { createClonedSession } from "./clone.ts";
-import type { AgentDefinition } from "./config.ts";
-import type { SpawnOptions } from "./manager.ts";
+import { createClonedSession, type ParentSessionSnapshot } from "./clone.ts";
+import type { AgentCfg } from "./config.ts";
 
-export type WorkerLaunchConfig = Omit<
-  SpawnOptions,
-  "prompt" | "description" | "context"
-> & {
+export interface WorkerLaunchConfig {
+  readonly cwd: string;
   readonly sessionKey: string;
   readonly sessionPath?: string;
+  readonly sessionName?: string;
+  readonly agent: AgentCfg;
+  readonly hostAppendSystemPrompt?: string;
+  readonly parentSession?: ParentSessionSnapshot;
   readonly supportsView: boolean;
   readonly executable?: string;
-};
+}
 
 const VALUE_FLAGS = [
   ["sessionName", "--name"],
@@ -24,10 +25,7 @@ const VALUE_FLAGS = [
   ["appendPath", "--append-system-prompt"],
 ] as const;
 
-function preparePromptFiles(
-  agent: AgentDefinition,
-  hostAppendSystemPrompt?: string,
-) {
+function preparePromptFiles(agent: AgentCfg, hostAppendSystemPrompt?: string) {
   if (agent.promptMode === "append") {
     const content = [hostAppendSystemPrompt?.trim(), agent.systemPrompt.trim()]
       .filter(Boolean)
@@ -55,41 +53,38 @@ export function buildWorkerArgv(
     | "sessionKey"
     | "sessionPath"
     | "sessionName"
-    | "model"
-    | "thinking"
     | "agent"
-    | "extensions"
   > & {
     readonly systemPath?: string;
     readonly appendPath?: string;
   },
 ): string[] {
+  const { agent } = cfg;
   const values = {
     sessionName: cfg.sessionName,
-    model: cfg.agent?.model ?? cfg.model,
-    thinking: cfg.agent?.thinking ?? cfg.thinking,
+    model: agent.model,
+    thinking: agent.thinking,
     systemPath: cfg.systemPath,
     appendPath: cfg.appendPath,
   };
-  const tools = cfg.agent?.tools;
   return [
     cfg.executable ?? "pi",
     ...(cfg.supportsView ? [] : ["--mode", "rpc"]),
     "--no-extensions",
-    ...(cfg.extensions ?? []).flatMap((ext) => ["-e", ext]),
+    ...agent.extensions.flatMap((ext) => ["-e", ext]),
     ...(cfg.sessionPath
       ? ["--session", cfg.sessionPath]
       : ["--session-id", `subagent-${cfg.sessionKey}`]),
     ...VALUE_FLAGS.flatMap(([key, flag]) =>
       values[key] ? [flag, values[key]] : [],
     ),
-    ...(tools === undefined
+    ...(agent.tools === undefined
       ? []
-      : tools.length
-        ? ["--tools", tools.join(",")]
+      : agent.tools.length
+        ? ["--tools", agent.tools.join(",")]
         : ["--no-tools"]),
-    ...(cfg.agent?.disallowedTools?.length
-      ? ["--exclude-tools", cfg.agent.disallowedTools.join(",")]
+    ...(agent.disallowedTools?.length
+      ? ["--exclude-tools", agent.disallowedTools.join(",")]
       : []),
   ];
 }
@@ -107,9 +102,7 @@ export function prepareWorkerLaunch(cfg: WorkerLaunchConfig) {
       : SessionManager.create(cfg.cwd, undefined, {
           id: `subagent-${cfg.sessionKey}`,
         }).getSessionFile());
-  const prompt = cfg.agent
-    ? preparePromptFiles(cfg.agent, cfg.hostAppendSystemPrompt)
-    : {};
+  const prompt = preparePromptFiles(cfg.agent, cfg.hostAppendSystemPrompt);
   return {
     argv: buildWorkerArgv({ ...cfg, sessionPath, ...prompt }),
     sessionPath,

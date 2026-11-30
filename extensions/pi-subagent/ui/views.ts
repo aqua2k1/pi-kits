@@ -18,7 +18,7 @@ import {
   dockedPanelLayout,
   runDockedPanel,
 } from "../../../shared/ui/docked-panel/index.ts";
-import { type AgentSnapshot, nativeViewHint } from "../manager.ts";
+import { type AgentStatus, nativeViewHint } from "../manager.ts";
 import {
   type AgentSource,
   agentDisplayStatus,
@@ -39,10 +39,6 @@ export interface ViewActionResult {
   closePanel?: boolean;
 }
 
-export interface ViewPanelResult {
-  choice?: ViewChoice;
-}
-
 export interface SubagentViewsPanel {
   render(width: number): string[];
   handleInput(data: string): void;
@@ -57,7 +53,7 @@ export function createSubagentViewsPanel(
   theme: Theme,
   keys: KeybindingsManager,
   source: AgentSource,
-  done: (result: ViewPanelResult | undefined) => void,
+  done: (choice: ViewChoice | undefined) => void,
   onAction: (choice: ViewChoice) => Promise<ViewActionResult>,
   initialId?: string,
 ): SubagentViewsPanel {
@@ -103,7 +99,7 @@ export function createSubagentViewsPanel(
       message = result.message;
       if (result.closePanel) {
         finished = true;
-        done({ choice });
+        done(choice);
       }
     } catch (error) {
       message = oneLine(error instanceof Error ? error.message : String(error));
@@ -173,10 +169,7 @@ export function createSubagentViewsPanel(
     );
   };
 
-  const description = (
-    agents: AgentSnapshot[],
-    agent?: AgentSnapshot,
-  ): string => {
+  const description = (agents: AgentStatus[], agent?: AgentStatus): string => {
     if (deleteId) {
       const deleting = agents.find((item) => item.id === deleteId);
       return `Delete ${oneLine(deleting?.description ?? "subagent")} (${oneLine(deleteId)})?`;
@@ -184,7 +177,7 @@ export function createSubagentViewsPanel(
     return agent ? agentHeader(agent, theme) : "No subagents in this session";
   };
 
-  const detail = (agent: AgentSnapshot): string => {
+  const detail = (agent: AgentStatus): string => {
     if (deleteId)
       return "Closes terminal and removes record. Session files are retained.";
     if (agent.supportsView === false)
@@ -235,7 +228,7 @@ export function createSubagentViewsPanel(
     lines: string[],
     layout: DockedPanelLayout,
     width: number,
-    agents: AgentSnapshot[],
+    agents: AgentStatus[],
     index: number,
   ): void => {
     const { budget, visible } = dockedListBudget(
@@ -353,7 +346,7 @@ export function showSubagentViews(
   onAction: (choice: ViewChoice) => Promise<ViewActionResult>,
   initialId?: string,
   lifecycle?: DockedPanelLifecycle,
-): Promise<ViewPanelResult | undefined> {
+): Promise<ViewChoice | undefined> {
   return runDockedPanel(
     ui,
     (tui, theme, keys, done) =>

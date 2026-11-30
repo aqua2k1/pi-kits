@@ -10,7 +10,7 @@ import {
   type TUI,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import type { AgentSnapshot } from "../manager.ts";
+import type { AgentStatus } from "../manager.ts";
 import type { AgentSource } from "./presentation.ts";
 import { createSubagentStatusWidget } from "./status-widget.ts";
 import {
@@ -18,7 +18,6 @@ import {
   showSubagentViews,
   type ViewActionResult,
   type ViewChoice,
-  type ViewPanelResult,
 } from "./views.ts";
 
 const theme = {
@@ -28,9 +27,9 @@ const theme = {
 } as Theme;
 
 function createSource(): AgentSource & {
-  agents: AgentSnapshot[];
+  agents: AgentStatus[];
   listeners: Set<() => void>;
-  update(agents: AgentSnapshot[]): void;
+  update(agents: AgentStatus[]): void;
 } {
   const listeners = new Set<() => void>();
   return {
@@ -43,7 +42,7 @@ function createSource(): AgentSource & {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    update(agents: AgentSnapshot[]) {
+    update(agents: AgentStatus[]) {
       this.agents = agents;
       for (const listener of listeners) listener();
     },
@@ -52,8 +51,8 @@ function createSource(): AgentSource & {
 
 function agent(
   id = "sub-1",
-  status: AgentSnapshot["status"] = "running",
-): AgentSnapshot {
+  status: AgentStatus["status"] = "running",
+): AgentStatus {
   return {
     id,
     description: `任务 ${id}`,
@@ -72,7 +71,7 @@ function panel(
     choice: ViewChoice,
   ) => Promise<ViewActionResult> = async () => ({}),
 ) {
-  let result: ViewPanelResult | undefined;
+  let result: ViewChoice | undefined;
   let completions = 0;
   let renders = 0;
   const tui = {
@@ -96,7 +95,7 @@ function panel(
   return {
     component,
     get result() {
-      return result?.choice;
+      return result;
     },
     get panelResult() {
       return result;
@@ -229,9 +228,7 @@ test("showSubagentViews distinguishes cancellation from an executed action", asy
     );
     assert.deepEqual(
       result,
-      status === "completed"
-        ? { choice: { agentId: "sub-1", action: "open" } }
-        : undefined,
+      status === "completed" ? { agentId: "sub-1", action: "open" } : undefined,
     );
     assert.deepEqual(events, ["opened", status]);
   }
